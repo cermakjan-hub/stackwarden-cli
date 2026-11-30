@@ -29,8 +29,18 @@ const DAY_MS = 24 * 60 * 60_000;
 /** The oldest Node.js the plugin's scripts are written for, as the README says. */
 const NODE_MIN = 22;
 const NODE_DOWNLOAD = 'https://nodejs.org/en/download';
+/** What "Ask Claude" puts in the chat's box when Node.js is missing or too old. */
+const NODE_ASK = `Install Node.js ${NODE_MIN} or newer on this computer.`;
 /** The task kind for services waiting for an OK: the panel shows those in their project, not on Home. */
 const APPROVALS = 'suggestions-waiting';
+
+/** Why the plugin's scripts can't run here, as the panel says it. */
+interface RunProblem {
+  title: string;
+  text: string;
+  /** Node.js is missing or too old: Claude in the chat can install it, or the person downloads it. */
+  node: boolean;
+}
 
 // What `sw.mjs panel` prints: see scripts/panel-data.mjs and core's ReaderView.
 /** The spacing steps the panel uses, and what each is in VS Code, in lines down and characters across. */
@@ -219,8 +229,8 @@ let serviceSearch = '';
 let ownVersion: string | null = null;
 let autoUpdateDeclined = false;
 let dismissedVersion: string | null = null;
-/** Why the scripts can't run, when the last read got no answer; null when they can. */
-let nodeProblem: string | null = null;
+/** Why the scripts can't run, when the last read got no answer; null when nothing here explains it. */
+let runProblem: RunProblem | null = null;
 /** When the state files had last changed as the panel last read them. */
 let drawnAt = 0;
 /** "Update now" installed a newer version, which runs once the person reloads or starts a session. */
@@ -251,29 +261,45 @@ async function sw($: EngineInterface, args: string[], timeoutMs: number): Promis
     const result = await $.process.run(['node', `${$.plugin.root}/scripts/sw.mjs`, ...args], { env, cwd, timeoutMs });
     return JSON.parse(result.stdout) as unknown;
   } catch {
-    // No Node.js to run it, or no answer it could read: the panel says which, from nodeCheck.
+    // No folder or Node.js to run it, or no answer it could read: the panel says which, from whyNoAnswer.
     return null;
   }
 }
 
 /**
- * Why the plugin's scripts can't run here, in the person's words, or null when Node.js is there at
- * the version they need. The Vercel CLI runs on it too.
+ * Why the plugin's scripts gave no answer, in the person's words, or null when nothing here explains
+ * it. The session's folder comes first: no program starts in a folder that is gone, and Node.js then
+ * reports itself missing (`spawn node ENOENT`), as when a session's worktree was removed after its
+ * merge. Node.js is checked from the plugin's own folder for the same reason. The Vercel CLI runs on
+ * it too.
  */
-async function nodeCheck($: EngineInterface): Promise<string | null> {
-  const install = `Install Node.js ${NODE_MIN} or newer, then restart Claude Code.`;
+async function whyNoAnswer($: EngineInterface): Promise<RunProblem | null> {
+  const cwd = await $.session.cwd();
+  // Unknown counts as there: the Node.js check then says what it finds.
+  if (!(await $.fs.exists(cwd).catch(() => true))) {
+    return {
+      title: "This session's folder is gone",
+      text: `Stackwarden reads the repo this session works in, and ${cwd} no longer exists. Start a new session in the repo's folder.`,
+      node: false,
+    };
+  }
+  const ask = 'Ask Claude in the chat to install it, or download it, then restart Claude Code.';
+  const missing = {
+    title: `Stackwarden needs Node.js ${NODE_MIN} or newer`,
+    text: `Stackwarden runs on Node.js, which this computer doesn't have. ${ask}`,
+    node: true,
+  };
   try {
     const env = await $.process.hookEnv();
-    const result = await $.process.run(['node', '--version'], { env, timeoutMs: SHORT_MS });
+    const result = await $.process.run(['node', '--version'], { env, cwd: $.plugin.root, timeoutMs: SHORT_MS });
     const version = result.stdout.trim();
     const major = Number(/^v(\d+)\./.exec(version)?.[1] ?? Number.NaN);
-    if (result.exitCode !== 0 || Number.isNaN(major))
-      return `Stackwarden runs on Node.js, which this computer doesn't have. ${install}`;
+    if (result.exitCode !== 0 || Number.isNaN(major)) return missing;
     return major < NODE_MIN
-      ? `Stackwarden needs Node.js ${NODE_MIN} or newer, and this computer has ${version}. ${install}`
+      ? { ...missing, text: `Stackwarden needs Node.js ${NODE_MIN} or newer, and this computer has ${version}. ${ask}` }
       : null;
   } catch {
-    return `Stackwarden runs on Node.js, which this computer doesn't have. ${install}`;
+    return missing;
   }
 }
 
@@ -317,8 +343,8 @@ async function reload($: EngineInterface): Promise<void> {
   // What changes after this is new to the panel, and the watch draws it.
   drawnAt = await changedAt($);
   data = asPanel(await sw($, ['panel', await $.session.cwd()], SHORT_MS));
-  // No answer: say whether Node.js is the reason, rather than read on for ever.
-  nodeProblem = data ? null : await nodeCheck($);
+  // No answer: say why, when the folder or Node.js is the reason, rather than read on for ever.
+  runProblem = data ? null : await whyNoAnswer($);
   // The first view decides where the panel opens: the repo's project, else Home.
   if (data?.view && place === null) {
     const mine = repoProject(data);
@@ -346,19 +372,35 @@ async function untilDone($: EngineInterface, command: string, waiting: string): 
 }
 
 /**
- * Puts `/reload-plugins` in the chat's box after an update, for the person to send with Enter: the
- * panel never sends it. A draft they typed stays; then they're told to send or clear it first.
+ * Puts `text` in the chat's box, for the person to send with Enter: the panel never sends it. A draft
+ * they typed stays; then `words` tell them to send or clear it first.
  */
-async function offerReload($: EngineInterface): Promise<void> {
+async function fillChat(
+  $: EngineInterface,
+  text: string,
+  words: { filled: string; draft: string; none: string },
+): Promise<void> {
   const draft = (await $.prompt.read()).text;
-  const filled = draft.trim() === '' ? await $.prompt.fill({ text: '/reload-plugins' }) : null;
-  note = filled?.isFilled
-    ? '/reload-plugins is in the chat: press Enter.'
-    : draft.trim() !== ''
-      ? 'The chat has a message in it: send or clear it, then type /reload-plugins.'
-      : 'Type /reload-plugins in the chat, or start a new session.';
+  const filled = draft.trim() === '' ? await $.prompt.fill({ text }) : null;
+  note = filled?.isFilled ? words.filled : draft.trim() !== '' ? words.draft : words.none;
   $.ui.invalidate('ui.render');
 }
+
+/** Puts `/reload-plugins` in the chat's box after an update. */
+const offerReload = ($: EngineInterface) =>
+  fillChat($, '/reload-plugins', {
+    filled: '/reload-plugins is in the chat: press Enter.',
+    draft: 'The chat has a message in it: send or clear it, then type /reload-plugins.',
+    none: 'Type /reload-plugins in the chat, or start a new session.',
+  });
+
+/** Puts the ask for Node.js in the chat's box, for Claude to install it once the person sends it. */
+const askForNode = ($: EngineInterface) =>
+  fillChat($, NODE_ASK, {
+    filled: 'The ask is in the chat: press Enter.',
+    draft: `The chat has a message in it: send or clear it, then ask Claude to install Node.js ${NODE_MIN}.`,
+    none: `Ask Claude in the chat to install Node.js ${NODE_MIN} or newer.`,
+  });
 
 /**
  * The Cancel beside a connection the browser waits for: it stops the listener, so the wait ends
@@ -696,9 +738,10 @@ export const register: Register = (on) => {
     );
 
     if (!data) {
-      // Without Node.js the scripts never answer: say so, with where to get it, once the check is in.
+      // Without the session's folder or Node.js the scripts never answer: say which, and what to do,
+      // once the check is in. For Node.js, Claude in the chat can install it, or the person downloads it.
       return frame(
-        nodeProblem ? (
+        runProblem ? (
           <Box
             flexDirection="column"
             gap={space('xs')}
@@ -708,10 +751,16 @@ export const register: Register = (on) => {
             paddingY={space('xs')}
           >
             <Text color="warning" weight="semibold">
-              Stackwarden needs Node.js {NODE_MIN} or newer
+              {runProblem.title}
             </Text>
-            {meta(nodeProblem)}
-            <Link href={NODE_DOWNLOAD} label="Download Node.js ↗" />
+            {meta(runProblem.text)}
+            {runProblem.node ? (
+              <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+                {textButton('node-ask', 'Ask Claude to install it', () => askForNode($), true)}
+                <Link href={NODE_DOWNLOAD} label="Download Node.js ↗" />
+              </Box>
+            ) : null}
+            {note ? meta(note) : null}
           </Box>
         ) : (
           meta('Stackwarden: reading what this computer knows…')

@@ -798,14 +798,47 @@ test('offers auto-update among the tasks on Home, and keeps its Dismiss', async 
   await ui.unmount();
 });
 
-test('says Node.js is missing, with where to get it, instead of reading for ever', async ($, on) => {
+test('says Node.js is missing, and that Claude can install it or where to get it, instead of reading for ever', async ($, on) => {
   engine(on, [], PANEL, [], null);
+  const filled: string[] = [];
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }));
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text);
+    return { isFilled: true };
+  });
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   expect(await ui.find({ type: 'Text', text: 'Stackwarden needs Node.js 22 or newer' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: /which this computer doesn't have\. Install Node\.js 22/ })).toBeDefined();
+  expect(
+    await ui.find({
+      type: 'Text',
+      text: /which this computer doesn't have\. Ask Claude in the chat to install it, or download it, then restart Claude Code\.$/,
+    }),
+  ).toBeDefined();
   expect(await ui.find({ type: 'Link', text: 'Download Node.js ↗' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /reading what this computer knows/ })).toBeUndefined();
+  // One press puts the ask in the chat; the person sends it, and Claude installs Node.js.
+  await ui.press({ key: 'node-ask' });
+  expect(filled).toEqual(['Install Node.js 22 or newer on this computer.']);
+  expect(await ui.find({ type: 'Text', text: 'The ask is in the chat: press Enter.' })).toBeDefined();
+  await ui.unmount();
+});
+
+test("says the session's folder is gone, not that Node.js is missing, when the folder was removed", async ($, on) => {
+  // A program can't start in a folder that is gone, and Node.js then reports itself missing.
+  engine(on, [], PANEL, [], null);
+  on('fs.exists', () => ({ value: false }));
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: "This session's folder is gone" })).toBeDefined();
+  expect(
+    await ui.find({
+      type: 'Text',
+      text: "Stackwarden reads the repo this session works in, and /code/web/.claude/worktrees/x no longer exists. Start a new session in the repo's folder.",
+    }),
+  ).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /Node\.js/ })).toBeUndefined();
+  expect(await ui.find({ type: 'Button', key: 'node-ask' })).toBeUndefined();
   await ui.unmount();
 });
 
