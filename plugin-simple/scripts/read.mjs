@@ -32,7 +32,7 @@ export const recipe = (id) => JSON.parse(readFileSync(new URL(`./connectors/${id
 /**
  * A CLI ready to read with. `runner` stands in for the real program in the repo's tests.
  * @typedef {{ program: import('./cli.mjs').Program, version: string, folder: string, recipe: any,
- *   runner?: (args: string[]) => Promise<import('./cli.mjs').Result> }} Cli
+ *   runner?: (args: string[]) => Promise<import('./cli.mjs').Result>, retryWaits?: number[] }} Cli
  */
 
 /**
@@ -64,8 +64,8 @@ export class Failure extends Error {
 }
 
 /**
- * Keeps only the fields a recipe names: `true` keeps a plain value, `{…}` the named fields of an
- * object, `[…]` each item of a list. Anything not named, and any object where a plain value is
+ * Keeps only the fields a recipe names: `true` keeps a plain value, `{â€¦}` the named fields of an
+ * object, `[â€¦]` each item of a list. Anything not named, and any object where a plain value is
  * expected, is dropped.
  * @param {unknown} value @param {unknown} shape
  * @returns {unknown}
@@ -279,10 +279,7 @@ async function follow(cli, step, values, stop = { failed: false }) {
     if (args.some((arg) => NEVER.test(arg.split('=', 1)[0] ?? arg)))
       throw new Error(`The recipe asks for a refused flag: ${args.join(' ')}`);
     const ran = all ? [...args, '--paginate'] : args;
-    const result = cli.runner
-      ? await cli.runner(ran)
-      : await run(cli.program, ran, { cwd: cli.folder, ...cli.recipe.env });
-    const status = statusOf(result);
+    const { result, status } = await runWithRetries(cli, ran);
     if (status === 401) throw new Failure(401);
     if (status !== 200) {
       answers.push({ args, status });
@@ -306,6 +303,28 @@ async function follow(cli, step, values, stop = { failed: false }) {
     page = String(next);
   }
   return answers;
+}
+
+// A command the provider asked to wait on (429), that failed on its side (5xx), or that failed
+// without a status, such as a dropped connection, runs again after these waits (ADR 0083). Anything
+// else is the answer.
+const RETRY_WAITS = [2000, 8000];
+
+/**
+ * Runs a command, and again after each wait while its failure is one that can pass.
+ * @param {Cli} cli @param {string[]} args
+ */
+async function runWithRetries(cli, args) {
+  const waits = cli.retryWaits ?? RETRY_WAITS;
+  for (let attempt = 0; ; attempt += 1) {
+    const result = cli.runner
+      ? await cli.runner(args)
+      : await run(cli.program, args, { cwd: cli.folder, ...cli.recipe.env });
+    const status = statusOf(result);
+    const wait = waits[attempt];
+    if ((status !== 429 && status < 500) || wait === undefined) return { result, status };
+    await new Promise((done) => setTimeout(done, wait));
+  }
 }
 
 /**

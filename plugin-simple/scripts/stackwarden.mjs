@@ -20,6 +20,8 @@
 
 import { createHash } from 'node:crypto';
 
+import { problemOf, Refusal, UNREACHABLE } from './problems.mjs';
+
 export const DEFAULT_URL = 'https://stackwarden.vercel.app';
 
 /** Whether a Stackwarden address is one the plugin talks to. @param {string} url */
@@ -39,16 +41,9 @@ export function stackwardenUrl(/** @type {{ url: string } | null} */ config, env
   return trustedServer(chosen) ? chosen : DEFAULT_URL;
 }
 
-// What Stackwarden's refusal codes mean. Only the code is read, never its message.
+// What Stackwarden's refusals of a step the person took mean, such as a pick. A reading's refusals,
+// and its key's, are problems with a class (`problems.mjs`). Only the code is read, never a message.
 const REFUSED = /** @type {Record<string, string>} */ ({
-  invalid_key: "This computer isn't connected to Stackwarden any more: connect it again, it's one click.",
-  not_member: 'Your role in the organization is viewer, so this computer cannot send to it.',
-  not_admin: 'Only an admin of the organization can connect a new account.',
-  connected_otherwise: 'This Vercel account is connected to Stackwarden another way, with a token or the integration.',
-  read_by_another: 'Another member reads this Vercel account through their own CLI.',
-  other_login: 'This Vercel account was connected through another Vercel CLI login.',
-  older_reading: 'A newer reading of this account is stored already.',
-  busy: 'Stackwarden is storing another reading of this account: try again in a minute.',
   no_project: 'This repo has no project in Stackwarden yet: send its scan first.',
   not_found: "That Vercel project isn't in the account I read: read Vercel again, then pick.",
   in_another_project: 'That Vercel project is in another project already.',
@@ -57,9 +52,7 @@ const REFUSED = /** @type {Record<string, string>} */ ({
   no_resource: "That Vercel project isn't in the team I read: read Vercel again.",
   unknown_key: "A token isn't one I read in this team: read Vercel again, then choose.",
   link_failed: "That service couldn't be linked: approve it on the dashboard, where you can pick.",
-  rate_limited: 'Stackwarden asks to wait a little before sending again.',
-  invalid_reading: "Stackwarden refused the reading: a name in it looks like a key's value.",
-  invalid_scan: "Stackwarden refused the scan: a name or path in it looks like a key's value.",
+  invalid_scan: "Stackwarden couldn't take the scan: part of it didn't pass its checks.",
 });
 
 /**
@@ -83,7 +76,7 @@ async function request(base, path, { method = 'GET', key, secret, body } = {}) {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch {
-    throw new Error('Stackwarden could not be reached.');
+    throw new Refusal(UNREACHABLE);
   }
   const text = await response.text();
   /** @type {any} */
@@ -96,8 +89,13 @@ async function request(base, path, { method = 'GET', key, secret, body } = {}) {
   return { status: response.status, ok: response.ok, json, date: response.headers.get('date') };
 }
 
-/** Throws Stackwarden's refusal in plain words. @param {{ status: number, json: any }} answer */
+/**
+ * Throws Stackwarden's refusal in plain words: a problem with its class, or the words for a step the
+ * person took. @param {{ status: number, json: any }} answer
+ */
 function refused(answer) {
+  const problem = problemOf(answer.status, answer.json);
+  if (problem) throw new Refusal(problem);
   const code = typeof answer.json?.error === 'string' ? answer.json.error : '';
   throw new Error(REFUSED[code] ?? `Stackwarden didn't take it (${String(answer.status)}).`);
 }

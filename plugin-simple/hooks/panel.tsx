@@ -120,7 +120,8 @@ interface Token {
   expiresAt: string | null;
 }
 interface PanelData {
-  status: { state: string; action: Action; text: string; readAt: string | null };
+  /** `quiet`: a reading that failed in a way the next one tries again, said as a line (ADR 0083). */
+  status: { state: string; action: Action; text: string; readAt: string | null; quiet?: boolean };
   organization: string | null;
   repo: { name: string; remote: string | null; filed: { project: { name: string; url: string } } | null };
   team: {
@@ -721,7 +722,9 @@ export const register: Register = (on) => {
     const view = panel.view;
 
     const status =
-      panel.status.state === 'connected' ? null : (
+      panel.status.state === 'connected' ? null : panel.status.quiet ? (
+        meta(panel.status.text)
+      ) : (
         <Box
           flexDirection="column"
           gap={space('xs')}

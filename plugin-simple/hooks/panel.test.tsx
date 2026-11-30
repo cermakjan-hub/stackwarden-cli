@@ -609,6 +609,32 @@ test('says it is a local build, and that a local build connects on its own', asy
   await ui.unmount();
 });
 
+// ADR 0083: a failure the next reading tries again is a line, and one the person can act on a warning.
+test('says a failure the next reading tries again as a quiet line, with no action', async ($, on) => {
+  const failed = (quiet: boolean, text: string) => ({
+    ...PANEL,
+    status: { state: 'failed', action: 'refresh', text, readAt: NOW, ...(quiet ? { quiet } : {}) },
+  });
+  engine(on, [], failed(true, 'Vercel asked to slow down. The next reading tries again by itself.'));
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: /^Vercel asked to slow down/ })).toBeDefined();
+  expect(await ui.find({ type: 'Button', key: 'action' })).toBeUndefined();
+  await ui.unmount();
+});
+
+test('shows a failure the person can act on in a warning with its action', async ($, on) => {
+  engine(on, [], {
+    ...PANEL,
+    status: { state: 'failed', action: 'refresh', text: "The last reading didn't arrive: No role.", readAt: NOW },
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: "The last reading didn't arrive: No role." })).toBeDefined();
+  expect(await ui.find({ type: 'Button', key: 'action', text: 'Read again' })).toBeDefined();
+  await ui.unmount();
+});
+
 /** The panel as the marketplace's copy sees it: Stackwarden names `latest`, and auto-update is as given. */
 const fromMarketplace = (latest: string, autoUpdate: boolean | null) => ({
   ...PANEL,

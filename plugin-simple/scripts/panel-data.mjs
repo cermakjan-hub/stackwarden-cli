@@ -6,7 +6,10 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+import { ACTING, STALE_DAYS, urgent } from './problems.mjs';
 import { gitOf } from './scan.mjs';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The repo a folder is in: the nearest folder up holding `.git`, and its origin. @param {string} folder */
 export function repoAt(folder) {
@@ -30,22 +33,37 @@ export function filedRepo(file, place) {
 
 /**
  * The panel's status and its one action, in the order a person meets them. `waiting`: a reading
- * is kept here for the person's first yes.
- * @param {{ connected: boolean, hasCli: boolean, last: any, summary: any, waiting?: boolean }} input
+ * is kept here for the person's first yes. `sentAt`: when the last reading arrived.
+ *
+ * A reading that failed is a warning when the person can act on it, or nothing has arrived for
+ * `STALE_DAYS`; otherwise it is `quiet`, a line under the data, since the next reading tries again
+ * (ADR 0083). A round from before classes counts as Stackwarden's.
+ * @param {{ connected: boolean, hasCli: boolean, last: any, summary: any, waiting?: boolean,
+ *   sentAt?: string | null, now?: number }} input
  */
-export function panelStatus({ connected, hasCli, last, summary, waiting = false }) {
+export function panelStatus({ connected, hasCli, last, summary, waiting = false, sentAt = null, now = Date.now() }) {
   const readAt = summary?.readAt ?? null;
   if (!connected)
     return { state: 'not_connected', action: 'connect', text: "This computer isn't connected to Stackwarden", readAt };
   if (!hasCli) return { state: 'no_cli', action: 'set_up', text: 'No Vercel CLI on this computer', readAt };
   if (last?.signedOut) return { state: 'signed_out', action: 'sign_in', text: 'Your Vercel CLI is signed out', readAt };
-  if (last && last.outcome !== 'sent')
+  if (last && last.outcome !== 'sent') {
+    const message = String(last.message);
+    const problem = { class: typeof last.class === 'string' ? last.class : 'on_us' };
+    if (problem.class === 'connect') return { state: 'not_connected', action: 'connect', text: message, readAt };
+    if (!urgent(problem, sentAt, now))
+      return { state: 'failed', action: 'refresh', text: message, quiet: true, readAt };
+    const days = sentAt ? Math.floor((now - Date.parse(sentAt)) / DAY_MS) : 0;
     return {
       state: 'failed',
       action: 'refresh',
-      text: `The last reading didn't arrive: ${String(last.message)}`,
+      text:
+        ACTING.includes(problem.class) || days < STALE_DAYS
+          ? `The last reading didn't arrive: ${message}`
+          : `No reading has arrived for ${String(days)} days. ${message}`,
       readAt,
     };
+  }
   if (summary) return { state: 'connected', action: 'refresh', text: 'Vercel connected', readAt };
   return waiting
     ? {

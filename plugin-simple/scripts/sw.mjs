@@ -30,6 +30,7 @@ import { cancelConnecting, connect, listen, openBrowser, waitForApproval } from 
 import { detect } from './detect.mjs';
 import * as local from './local.mjs';
 import { filedRepo, panelStatus, repoAt, repoKey, suggestedTokens, teamView } from './panel-data.mjs';
+import { failure, urgent } from './problems.mjs';
 import {
   accounts,
   addLater,
@@ -181,11 +182,11 @@ async function main(data) {
   };
 
   const signedOut = () => {
-    round({ outcome: 'failed', signedOut: true, message: 'Your Vercel CLI is signed out.' });
+    round({ outcome: 'failed', signedOut: true, message: 'Your Vercel CLI is signed out.', class: 'sign_in' });
     return { say: 'Your Vercel CLI here is signed out.', next: 'login' };
   };
 
-  /** @param {{ outcome: string, signedOut: boolean, message: string }} last */
+  /** @param {{ outcome: string, signedOut: boolean, message: string, class?: string, reason?: string }} last */
   const round = (last) =>
     local.updatePanelFile(data, (file) => ({
       ...file,
@@ -364,17 +365,27 @@ async function main(data) {
         const step = await readVercel(agreed && !flag('--keep'));
         if (owner === undefined) print(step);
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Reading failed.';
-        round({ outcome: 'failed', signedOut: false, message });
+        // Its class says whose move it is (ADR 0083): the panel shows it as a quiet line or a warning.
+        const { problem, message } = failure(error);
+        round({
+          outcome: 'failed',
+          signedOut: problem.class === 'sign_in',
+          message,
+          class: problem.class,
+          reason: problem.reason,
+        });
         if (owner === undefined) throw error;
+        // A background reading's problem is said at the next session start only when the person can
+        // act on it, or nothing has arrived for days; one that passes is read again then, unsaid.
         const state = local.state(data);
+        const sentAt = state.providers.vercel?.sentAt ?? null;
         local.saveState(data, {
           providers: {
             ...state.providers,
             vercel: {
-              sentAt: state.providers.vercel?.sentAt ?? null,
+              sentAt,
               triedAt: new Date().toISOString(),
-              problem: message,
+              problem: urgent(problem, sentAt) ? message : null,
             },
           },
         });
@@ -495,6 +506,7 @@ async function main(data) {
           last: file.rounds.vercel,
           summary,
           waiting: existsSync(join(data, 'reading.json')),
+          sentAt: local.state(data).providers.vercel?.sentAt ?? null,
         }),
         organization: organization?.name ?? null,
         repo: {
