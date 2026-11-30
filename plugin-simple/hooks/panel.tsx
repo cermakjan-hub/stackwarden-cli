@@ -95,6 +95,8 @@ interface ViewProvider {
   monthly: string;
   accounts: { name: string; owner: string; monthly: string; plan: string | null; reads: string }[];
   projects: { id: string; name: string; color: Color }[];
+  /** The provider's pages for its plan and its API keys; absent from a Stackwarden that doesn't say. */
+  links?: { plan: string | null; keys: string | null };
 }
 interface View {
   organization: { id: string; name: string };
@@ -998,6 +1000,23 @@ export const register: Register = (on) => {
       }
     };
 
+    /** A provider's own pages, where the person changes its plan and manages its API keys. */
+    const pagesOf = (provider: string) =>
+      panel.view?.providers.find((each) => each.provider === provider)?.links ?? null;
+
+    /** A card's plan, with where to change it at the provider: Stackwarden never changes a plan. */
+    const planWithLink = (value: RenderChildren, card: ViewCard): RenderChildren => {
+      const href = pagesOf(card.provider)?.plan;
+      return href ? (
+        <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+          {value}
+          <Link href={href} label="Change plan ↗" />
+        </Box>
+      ) : (
+        value
+      );
+    };
+
     const keysValue = (value: Extract<CardValue, { type: 'keys' }>, card: ViewCard): RenderChildren => {
       const tokens = panel.team?.tokens ?? [];
       const project = card.vercel?.project ?? null;
@@ -1038,7 +1057,8 @@ export const register: Register = (on) => {
       }
       return (
         <Box flexDirection="column" gap={space('xs')}>
-          {value.items.length === 0 ? <Text dimColor>None listed</Text> : null}
+          {/* None chosen says so itself, with where to choose them. */}
+          {value.items.length === 0 && !value.unassigned ? <Text dimColor>None listed</Text> : null}
           {value.items.map((key) => (
             <Text key={key.id}>
               🔒 {key.name} <Text color={TONES[key.tone].color}>· {key.expiry}</Text>
@@ -1047,14 +1067,17 @@ export const register: Register = (on) => {
           {value.more > 0 ? meta(`+${value.more} more`) : null}
           {value.stale ? <Text color="warning">{value.stale}</Text> : null}
           {value.unassigned ? meta(value.unassigned) : null}
-          {canChoose ? (
-            <Box flexDirection="row">
-              {textButton(`choose-keys-${card.serviceId}`, 'Choose keys', () =>
-                redraw($, () => {
-                  const own = panel.team?.projects.find((each) => each.id === project)?.keys ?? [];
-                  choosingKeys = { project, keys: new Set(own) };
-                }),
-              )}
+          {canChoose || value.manage ? (
+            <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+              {canChoose
+                ? textButton(`choose-keys-${card.serviceId}`, 'Choose keys', () =>
+                    redraw($, () => {
+                      const own = panel.team?.projects.find((each) => each.id === project)?.keys ?? [];
+                      choosingKeys = { project, keys: new Set(own) };
+                    }),
+                  )
+                : null}
+              {value.manage ? <Link href={value.manage.href} label="Manage API keys ↗" /> : null}
             </Box>
           ) : null}
         </Box>
@@ -1113,7 +1136,16 @@ export const register: Register = (on) => {
           )}
           {shown.length === 0
             ? meta('No fields chosen: pick some with Fields.')
-            : shown.map((each) => field(`${card.serviceId}-${each.id}`, each.label, valueOf(each.value, card)))}
+            : shown.map((each) =>
+                field(
+                  `${card.serviceId}-${each.id}`,
+                  each.label,
+                  // A Vercel card's plan, or another service's plan and price.
+                  each.id === 'plan' || each.id === 'price'
+                    ? planWithLink(valueOf(each.value, card), card)
+                    : valueOf(each.value, card),
+                ),
+              )}
           {/* Where it came from, as the dashboard's badge, unless a field says it already. */}
           {shown.some((each) => each.id === 'source') && !card.notSeenInLatestScan ? null : (
             <Box flexDirection="row" gap={1}>
@@ -1429,6 +1461,13 @@ export const register: Register = (on) => {
             provider ? perMonth(provider.monthly, 'heading') : null,
           )}
           {provider ? meta(provider.summary) : null}
+          {/* The provider's own pages: Stackwarden changes neither the plan nor a key. */}
+          {provider?.links && (provider.links.plan || provider.links.keys) ? (
+            <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+              {provider.links.plan ? <Link key="plan" href={provider.links.plan} label="Change plan ↗" /> : null}
+              {provider.links.keys ? <Link key="keys" href={provider.links.keys} label="Manage API keys ↗" /> : null}
+            </Box>
+          ) : null}
           {provider && provider.accounts.length > 0 ? (
             <Box flexDirection="column" gap={space('xs')}>
               {section('Accounts')}

@@ -9,6 +9,13 @@ const SHOP = '22222222-2222-4222-8222-222222222222';
 const RESEND = '44444444-4444-4444-8444-444444444444';
 const OWN_VERSION = '0.4.0';
 
+/** A card's field, as a test rewrites one. */
+interface Row {
+  id: string;
+  label: string;
+  value: object;
+}
+
 const card = (serviceId: string, provider: string, title: string, rows: unknown[], vercel: unknown = null) => ({
   serviceId,
   provider,
@@ -474,6 +481,93 @@ test("chooses a Vercel project's keys in the service detail and saves exactly th
   await ui.press({ key: 'token-token_ci' });
   await ui.press({ key: 'save-keys' });
   expect(runs.find((argv) => argv[2] === 'keys')?.slice(2)).toEqual(['keys', 'prj_web', 'token_web', 'token_ci']);
+  await ui.unmount();
+});
+
+test("takes a project's last key off it, and says so instead of listing the account's", async ($, on) => {
+  // The owner's panel on 30 Nov: the tokens chosen for one project showed on every other one too.
+  const unassigned = "None of the account's keys is chosen for this project. Choose the ones it uses in Claude Code.";
+  const none = { type: 'keys', items: [], more: 0, stale: null, unassigned, manage: null };
+  const cleared = {
+    ...PANEL,
+    view: {
+      ...VIEW,
+      projects: VIEW.projects.map((project) => ({
+        ...project,
+        cards: project.cards.map((each) => ({
+          ...each,
+          rows: (each.rows as Row[]).map((row) => (row.id === 'keys' ? { ...row, value: none } : row)),
+        })),
+      })),
+    },
+  };
+  const runs: string[][] = [];
+  engine(on, runs, cleared);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'open-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  expect(await ui.find({ type: 'Text', text: unassigned })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'None listed' })).toBeUndefined();
+  // Unticking the one the project had saves none, which the server stores as none.
+  await ui.press({ key: 'choose-keys-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  await ui.press({ key: 'token-token_web' });
+  await ui.press({ key: 'save-keys' });
+  expect(runs.find((argv) => argv[2] === 'keys')?.slice(2)).toEqual(['keys', 'prj_web']);
+  await ui.unmount();
+});
+
+test("links to the provider's own pages to change the plan and manage the API keys", async ($, on) => {
+  const links = {
+    plan: 'https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fsettings%2Fbilling',
+    keys: 'https://vercel.com/account/tokens',
+  };
+  const plan = { id: 'plan', label: 'Plan', value: { type: 'text', text: 'Pro', mono: false } };
+  const withPages = {
+    ...PANEL,
+    view: {
+      ...VIEW,
+      fields: { ...VIEW.fields, vercel: [{ id: 'plan', label: 'Plan' }, ...VIEW.fields.vercel] },
+      providers: VIEW.providers.map((each) => (each.provider === 'vercel' ? { ...each, links } : each)),
+      projects: VIEW.projects.map((project) => ({
+        ...project,
+        cards: project.cards.map((each) =>
+          each.provider !== 'vercel'
+            ? each
+            : {
+                ...each,
+                rows: [
+                  plan,
+                  ...(each.rows as Row[]).map((row) =>
+                    row.id === 'keys'
+                      ? { ...row, value: { ...row.value, manage: { href: links.keys, provider: 'Vercel' } } }
+                      : row,
+                  ),
+                ],
+              },
+        ),
+      })),
+    },
+  };
+  engine(on, [], withPages);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  // The keys field links to the provider's keys page beside Choose keys.
+  expect((await ui.find({ type: 'Link', text: 'Manage API keys ↗' }))?.props.href).toBe(links.keys);
+  // The service's page links to both, and a plan field to its page.
+  await ui.press({ key: 'open-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  const pages = await ui.findAll({ type: 'Link', text: /^(Change plan|Manage API keys) ↗$/ });
+  expect(pages.map((each) => [each.text, each.props.href])).toEqual([
+    ['Change plan ↗', links.plan],
+    ['Manage API keys ↗', links.keys],
+    ['Manage API keys ↗', links.keys],
+  ]);
+  await ui.press({ key: 'fields-detail' });
+  await ui.press({ key: 'field-detail-vercel-plan' });
+  expect(await ui.findAll({ type: 'Link', text: 'Change plan ↗' })).toHaveLength(2);
+  // A provider whose connector names no page has no link.
+  await ui.press({ key: 'nav-home' });
+  await ui.press({ key: 'service-supabase' });
+  expect(await ui.find({ type: 'Link', text: /^(Change plan|Manage API keys) ↗$/ })).toBeUndefined();
   await ui.unmount();
 });
 
