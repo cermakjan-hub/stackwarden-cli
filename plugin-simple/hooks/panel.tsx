@@ -140,12 +140,24 @@ interface TokenHome extends Token {
   noteBy: 'person' | 'claude' | null;
   proposal: { home: Home; because: string | null } | null;
 }
+/** A service the setup's scan found: where the repo shows it, and whether it connects through a CLI. */
+interface FoundRow {
+  name: string;
+  kind: string;
+  file: string | null;
+  line: number | null;
+  joins: 'cli' | 'card';
+}
+interface Setup {
+  finished: boolean;
+  steps: { id: string; state: 'done' | 'now' | 'next'; text: string; rows?: FoundRow[] }[];
+}
 interface PanelData {
   /** `quiet`: a reading that failed in a way the next one tries again, said as a line (ADR 0083). */
   status: { state: string; action: Action; text: string; readAt: string | null; quiet?: boolean };
   organization: string | null;
-  /** The setup's step while it runs, from the plugin's scripts (ADR 0088); absent from older ones. */
-  setup?: { text: string } | null;
+  /** The setup's steps while it runs, from the plugin's scripts (ADR 0088); absent from older ones. */
+  setup?: Setup | null;
   repo: { name: string; remote: string | null; filed: { project: { name: string; url: string } } | null };
   team: {
     account: { id: string };
@@ -385,9 +397,9 @@ async function refreshView($: EngineInterface): Promise<void> {
 
 /** Runs a command, then its `wait` while it says to wait, a few times at most, or until cancelled. */
 async function untilDone($: EngineInterface, command: string, waiting: string): Promise<Answer> {
-  let answer = asAnswer(await sw($, [command], LONG_MS));
+  // `--panel`: a connection made here begins no setup, and ends connected without its scan (ADR 0088).
+  let answer = asAnswer(await sw($, [command, '--panel'], LONG_MS));
   for (let tries = 0; answer.next === waiting && tries < 6 && !cancelling; tries += 1) {
-    // `--panel`: a connection made here ends connected, without the setup's scan (ADR 0088).
     answer = asAnswer(await sw($, [command, 'wait', '--panel'], LONG_MS));
   }
   // Cancelled while the listener was still starting: stop it now that it has.
@@ -807,6 +819,27 @@ export const register: Register = (on) => {
 
     // While the setup runs, its step stands in for the status: a signed-out CLI or an unread team is
     // what the setup is about to fix, and each window it opens is said here, model or not (ADR 0088).
+    // What the setup's scan found, a row a service: what it is, where the repo shows it, how it joins.
+    const foundRows = (rows: FoundRow[]) => (
+      <Box flexDirection="column" paddingLeft={2}>
+        {rows.map((row, index) => (
+          <Box key={`found-${String(index)}`} flexDirection="row" gap={1} flexWrap="wrap">
+            <Text weight="semibold">{row.name}</Text>
+            <Text dimColor>{row.kind}</Text>
+            {row.file ? (
+              <Text dimColor>
+                {row.file.replace(/^“|”$/g, '')}
+                {row.line ? `:${String(row.line)}` : ''}
+              </Text>
+            ) : null}
+            <Text dimColor>{row.joins === 'cli' ? '· connects through its CLI' : '· a card of its own'}</Text>
+          </Box>
+        ))}
+      </Box>
+    );
+    // While the setup runs, its steps stand in for the status, each checked when done: a signed-out
+    // CLI or an unread team is what the setup is about to fix, and each window it opens is said here,
+    // model or not (ADR 0088).
     const status = panel.setup ? (
       <Box
         flexDirection="column"
@@ -816,8 +849,16 @@ export const register: Register = (on) => {
         paddingX={1}
         paddingY={space('xs')}
       >
-        <Text weight="semibold">Setting up Stackwarden</Text>
-        <Text>{panel.setup.text}</Text>
+        <Text weight="semibold">{panel.setup.finished ? 'Stackwarden is set up' : 'Setting up Stackwarden'}</Text>
+        {panel.setup.steps.map((item) => (
+          <Box key={`setup-${item.id}`} flexDirection="column">
+            <Text {...(item.state === 'next' ? { dimColor: true } : {})}>
+              {item.state === 'done' ? '✓ ' : item.state === 'now' ? '→ ' : '○ '}
+              {item.text}
+            </Text>
+            {item.rows && item.rows.length > 0 ? foundRows(item.rows) : null}
+          </Box>
+        ))}
       </Box>
     ) : panel.status.state === 'connected' ? null : panel.status.quiet ? (
       meta(panel.status.text)

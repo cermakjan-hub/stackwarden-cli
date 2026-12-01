@@ -38,6 +38,7 @@ import { detect } from './detect.mjs';
 import { because, chooseKeys, keyLines, saveKeys, sortQuestion } from './keys.mjs';
 import * as local from './local.mjs';
 import { filedRepo, panelStatus, repoAt, repoKey, teamView } from './panel-data.mjs';
+import { clear as clearSetup, finish as finishSetup, scanAnswer, setupView, step } from './setup.mjs';
 import { failure, urgent } from './problems.mjs';
 import { list, plain, shown } from './quote.mjs';
 import {
@@ -105,9 +106,9 @@ async function main(data) {
     }
   };
 
-  /** The setup's step, for the panel to show while it runs (ADR 0088); null once it is done. */
-  const setupStep = (/** @type {string | null} */ text) =>
-    local.updatePanelFile(data, (file) => ({ ...file, setup: text ? { text, at: new Date().toISOString() } : null }));
+  /** The repo's scan and the one question (`setup.mjs`); `said` when the person said it runs on Vercel. */
+  const scanHere = (said = false) =>
+    scanAnswer({ data, root: place.root, key, connected: organization !== null, said });
 
   /**
    * After the person's yes, the Vercel CLI's steps, then the send. Vercel counts only when the scan
@@ -126,50 +127,6 @@ async function main(data) {
       return { say: 'Your Vercel CLI sees several teams.', next: 'team', teams: plainTeams(seen) };
     }
     return { say: `Connected to ${named(organization)}, with your Vercel CLI signed in.`, next: 'send' };
-  };
-
-  /**
-   * Looks through the repo here and answers what it found, and the one question before anything
-   * leaves: the scan, and the reading of each service found that connects (ADR 0081, ADR 0088). It
-   * runs no CLI and sends nothing. `said` keeps Vercel when the person said the app runs on it.
-   */
-  const scanAnswer = (said = false) => {
-    const report = detect(place.root);
-    const found = report.findings.some((finding) => finding.service === 'vercel');
-    const usesVercel = found || said || Boolean(local.panelFile(data).scanned[key]?.saidVercel);
-    const cards = report.findings.filter((finding) => finding.service !== 'vercel').map((finding) => finding.name);
-    local.updatePanelFile(data, (file) => ({
-      ...file,
-      scanned: {
-        ...file.scanned,
-        [key]: { usesVercel, saidVercel: !found && usesVercel, at: new Date().toISOString(), vercelTokens: [] },
-      },
-    }));
-    const services = report.findings.map((finding) => finding.name);
-    if (!found && usesVercel) services.unshift('Vercel');
-    setupStep(
-      services.length > 0
-        ? `Found in this repo: ${list(services)}. Nothing is sent before your yes in the chat.`
-        : 'Found no services in this repo. Nothing is sent before your yes in the chat.',
-    );
-    const scan =
-      "this repo's scan: its name, Git address and commit, the services I found with the file and line that show each, and the names of their settings with where the code uses them";
-    return {
-      say: [
-        'I looked through this repo here on your computer; nothing was sent.',
-        usesVercel
-          ? `Vercel ${found ? 'is in this repo' : 'runs this app, as you said'}: it connects from this computer through your Vercel CLI, once you say yes.`
-          : "Vercel isn't in this repo, so nothing connects from this computer. If this app runs on Vercel, say so.",
-        cards.length > 0
-          ? `Each gets its own card in Stackwarden, without a connection: ${list(cards)}.`
-          : 'I found no other services in this repo.',
-      ].join('\n'),
-      next: organization ? 'confirm_send' : 'connect',
-      services: report.findings.map((finding) => ({ name: finding.name, kind: finding.kind })),
-      confirm: usesVercel
-        ? `Send Stackwarden ${scan}; and read your Vercel team through your Vercel CLI and send all of its projects, not only this repo's, with their deploys, domains, visitors, usage and costs, and its tokens' names, scopes and dates? If your Vercel CLI is signed out, its sign-in opens in your browser first.`
-        : `Send Stackwarden ${scan}?`,
-    };
   };
 
   /** Reads Vercel here; sends only when `send` is set, as the session-start reading does. */
@@ -214,7 +171,7 @@ async function main(data) {
       .flatMap((each) => /** @type {any} */ (each.body)?.projects ?? []).length;
     // No count of tokens: the CLI lists the person's tokens of every team, and the team's own come
     // with the tokens' question (ADR 0088).
-    const read = `I read your Vercel team ${name} through your Vercel CLI: ${String(projects)} projects, their deploys, domains and costs, and its tokens' names.`;
+    const read = `Read your Vercel team ${name}: ${String(projects)} projects.`;
     if (!send) {
       return {
         say: `${read} Nothing has been sent yet.`,
@@ -263,7 +220,7 @@ async function main(data) {
     local.saveState(data, { providers: { ...state.providers, vercel: { sentAt: now, triedAt: now, problem: null } } });
     await keepView();
     const answered = stored?.summary?.account?.name;
-    return `I sent Stackwarden what I read of ${team ?? (answered ? shown(answered) : 'your Vercel team')}.`;
+    return team ? 'Sent it to Stackwarden.' : `Sent ${answered ? shown(answered) : 'your Vercel team'} to Stackwarden.`;
   };
 
   const keepView = async () => {
@@ -276,29 +233,58 @@ async function main(data) {
     }
   };
 
+  /**
+   * Marks the Vercel projects a send or a pick just put in a Stackwarden project, in what this computer
+   * keeps of the reading's answer, which came before the scan made the project.
+   * @param {string[]} ids @param {{ name: string, url: string }} project
+   */
+  const markFiled = (ids, project) =>
+    local.updatePanelFile(data, (file) => {
+      const kept = file.answers.vercel;
+      if (!kept?.resources) return file;
+      const resources = kept.resources.map((/** @type {any} */ each) =>
+        ids.includes(String(each.externalId)) ? { ...each, project: { name: project.name, url: project.url } } : each,
+      );
+      return { ...file, answers: { ...file.answers, vercel: { ...kept, resources } } };
+    });
+
   /** The setup's last step: one question about the team's tokens, when any has no home (ADR 0084). */
   const thenKeys = (/** @type {string} */ say) => {
     const question = sortQuestion(data);
-    return question?.next === 'confirm_keys'
-      ? print({ ...question, say: `${say}\n${question.say}` })
-      : answer(say, 'done');
+    if (question?.next !== 'confirm_keys') {
+      finishSetup(data);
+      return answer(say, 'done');
+    }
+    step(data, 'tokens', 'now', 'Waiting for your answer about the tokens in the chat');
+    return print({ ...question, say: `${say}\n${question.say}` });
+  };
+
+  /** Connected: the panel shows the organization, then the scan, so the one question comes next. */
+  const connectedThenScan = () => {
+    step(data, 'connect', 'done', `Connected to ${named(organization)}`, { begin: true });
+    const found = scanHere();
+    return print({ ...found, say: `This computer is connected to ${named(organization)}.\n${found.say}` });
   };
 
   switch (command) {
-    case 'start': {
+    case 'start':
       // Connecting comes first, so the panel shows the organization before anything else happens.
-      if (!organization) {
-        setupStep('Setting up: Claude connects this computer to Stackwarden first.');
-        return print(OFFLINE);
-      }
-      const found = scanAnswer();
-      return print({ ...found, say: `This computer is connected to ${named(organization)}.\n${found.say}` });
-    }
+      if (organization) return connectedThenScan();
+      step(data, 'connect', 'now', 'Claude opens Stackwarden in your browser next, to connect this computer', {
+        begin: true,
+      });
+      return print(OFFLINE);
     case 'scan':
-      return print(scanAnswer());
-    case 'status':
+      return print(scanHere());
+    case 'status': {
       // "It runs on Vercel" scans again with Vercel in, for the question to name its reading.
-      return print(flag('--vercel') ? scanAnswer(true) : await next());
+      if (flag('--vercel')) return print(scanHere(true));
+      // Run on the person's yes: the CLI's steps come next.
+      step(data, 'answer', 'done', 'You said yes');
+      const then = await next();
+      if (then.next === 'send') step(data, 'vercel', 'done', 'Your Vercel CLI is signed in');
+      return print(then);
+    }
     case 'install': {
       const cli = await findCli(VERCEL, data);
       if ('problem' in cli)
@@ -320,8 +306,11 @@ async function main(data) {
           : answer('Not signed in yet.', 'login_wait');
       }
       const started = await signIn(cli);
-      setupStep(
-        'Signing your Vercel CLI in: Vercel is open in your browser. Approve the sign-in there, and Stackwarden reads your team through it.',
+      step(
+        data,
+        'vercel',
+        'now',
+        `Vercel is open in your browser: approve the Vercel CLI's sign-in there${started.code ? `, code ${started.code}` : ''}`,
       );
       answer(
         started.url
@@ -335,7 +324,7 @@ async function main(data) {
     case 'connect': {
       if (rest[0] === 'cancel') {
         cancelConnecting(data);
-        setupStep(null);
+        clearSetup(data);
         return organization
           ? answer(`Cancelled. This computer stays connected to ${named(organization)}.`, 'done')
           : answer('Cancelled. Connect this computer when you are ready.', 'connect');
@@ -346,7 +335,7 @@ async function main(data) {
         if (result === 'waiting')
           return answer('Not approved yet: click Connect this computer in the browser.', 'connect_wait');
         if (result !== 'approved') {
-          setupStep(null);
+          clearSetup(data);
           return result === 'cancelled'
             ? answer('Connecting was cancelled.', organization ? 'done' : 'connect')
             : answer("Connecting didn't go through. It can be started again.", 'connect');
@@ -356,20 +345,21 @@ async function main(data) {
         base = stackwarden.stackwardenUrl(config);
         // From the panel, as Connect or Switch account: connected, and nothing more happens.
         if (flag('--panel')) {
-          setupStep(null);
+          clearSetup(data);
           await keepView();
           return answer(`This computer is connected to ${named(organization)}.`, 'done');
         }
-        // In the setup: the panel shows the organization, then the scan, so the one question comes next.
-        setupStep(`Connected to ${named(organization)}. Next, Claude looks through this repo here; nothing is sent.`);
         await keepView();
-        const found = scanAnswer();
-        return print({ ...found, say: `This computer is connected to ${named(organization)}.\n${found.say}` });
+        return connectedThenScan();
       }
       const started = await connect(data, SELF, base);
       if ('error' in started) return answer(started.error, 'stop');
-      setupStep(
-        "Connecting this computer: Stackwarden is open in your browser. Sign up or sign in with GitHub there, then click Connect this computer. Only the computer's name goes.",
+      step(
+        data,
+        'connect',
+        'now',
+        "Stackwarden is open in your browser: sign up or sign in with GitHub, then click Connect this computer. Only the computer's name goes.",
+        { begin: !flag('--panel') },
       );
       openBrowser(started.url, base);
       answer(
@@ -445,10 +435,10 @@ async function main(data) {
       } else if (usesVercel) {
         // The setup reads Vercel after the person's yes (ADR 0088). A step it needs first, such as a
         // sign-in or a team, comes back to the session, and `send` runs again after it.
-        setupStep('Reading your Vercel team through your Vercel CLI, then sending it with the scan.');
-        const step = await readVercel(true);
-        if (step.next !== 'done') return print(step);
-        vercelSent = step.say;
+        step(data, 'send', 'now', 'Reading your Vercel team, then sending it with the scan');
+        const then = await readVercel(true);
+        if (then.next !== 'done') return print(then);
+        vercelSent = then.say;
       }
       const report = detect(place.root);
       const filed = await stackwarden.sendScan(base, organization.key, {
@@ -458,6 +448,7 @@ async function main(data) {
         scannerVersion: report.scannerVersion,
       });
       const unread = report.findings.filter((finding) => finding.service !== 'vercel').map((finding) => finding.name);
+      const ids = filed.vercel.map((/** @type {any} */ each) => String(each.externalId));
       local.updatePanelFile(data, (file) => ({
         ...file,
         repos: {
@@ -465,20 +456,20 @@ async function main(data) {
           [key]: {
             remote: report.repo.remote,
             project: { name: filed.project.name, url: filed.project.url },
-            vercel: filed.vercel.map((/** @type {any} */ each) => each.externalId),
+            vercel: ids,
             unread,
           },
         },
       }));
+      markFiled(ids, filed.project);
       await keepView();
       const project = `${shown(filed.project.name)} is now a project in Stackwarden: ${filed.project.url}`;
       const matched =
         filed.vercel.length > 0
-          ? ` I matched it to your Vercel project ${list(filed.vercel.map((/** @type {any} */ each) => shown(each.name)))} by its Git address.`
+          ? ` Matched to your Vercel project ${list(filed.vercel.map((/** @type {any} */ each) => shown(each.name)))} by its Git address.`
           : '';
       const sent = vercelSent ? ` ${vercelSent}` : '';
-      // Sent: the panel shows the organization and the project from here on.
-      setupStep(null);
+      step(data, 'send', 'done', `Sent: ${shown(filed.project.name)} is a project in Stackwarden`);
       if (
         usesVercel &&
         filed.vercel.length === 0 &&
@@ -486,6 +477,7 @@ async function main(data) {
         report.repo.remote &&
         !local.noVercelFor(data, report.repo.remote)
       ) {
+        step(data, 'send', 'now', 'Sent. Waiting for your pick of its Vercel project in the chat');
         return answer(`${project}.${sent} No Vercel project matched this repo by its Git address.`, 'pick', {
           pick: filed.pick.map((/** @type {any} */ each) => ({ externalId: each.externalId, name: plain(each.name) })),
           question: 'Which of these Vercel projects is this app?',
@@ -498,6 +490,7 @@ async function main(data) {
       const choice = rest[0];
       if (!config || !organization || !filed?.remote || !choice)
         return answer('Send the repo to Stackwarden first.', 'send');
+      step(data, 'send', 'done', `Sent: ${shown(filed.project.name)} is a project in Stackwarden`);
       if (choice === 'none') {
         local.rememberNoVercel(data, filed.remote);
         return thenKeys('OK: this app has no Vercel project.');
@@ -514,6 +507,7 @@ async function main(data) {
           [key]: { ...filed, vercel: [...new Set([...filed.vercel, linked.linked.externalId])] },
         },
       }));
+      markFiled([String(linked.linked.externalId)], linked.project);
       await keepView();
       return thenKeys(
         `I matched ${shown(linked.project.name)} to your Vercel project ${shown(linked.linked.name)}: ${linked.project.url}`,
@@ -522,11 +516,13 @@ async function main(data) {
     case 'keys':
       if (rest[0] === 'sort')
         return print(sortQuestion(data) ?? { say: 'Read Vercel first, then sort its tokens.', next: 'read' });
-      return print(
-        rest[0] === 'save'
-          ? await saveKeys(data, config, base, rest.slice(1), keepView)
-          : await chooseKeys(data, config, base, rest, keepView),
-      );
+      if (rest[0] !== 'save') return print(await chooseKeys(data, config, base, rest, keepView));
+      {
+        const saved = await saveKeys(data, config, base, rest.slice(1), keepView);
+        // The tokens' answer is the setup's last step, when one runs.
+        if (saved.next === 'done') finishSetup(data);
+        return print(saved);
+      }
     case 'view':
       if (!organization) return print(OFFLINE);
       await keepView();
@@ -579,11 +575,8 @@ async function main(data) {
           sentAt: local.state(data).providers.vercel?.sentAt ?? null,
         }),
         organization: organization?.name ?? null,
-        // The setup's step while it runs (ADR 0088), until a send or for two hours.
-        setup:
-          file.setup && Date.now() - Date.parse(String(file.setup.at)) < 2 * 3600_000
-            ? { text: String(file.setup.text) }
-            : null,
+        // The setup's steps while it runs, and a little after (ADR 0088, `setup.mjs`).
+        setup: setupView(file),
         repo: {
           name: place.remote?.split('/').at(-1) ?? place.root.split(/[\\/]/).at(-1),
           remote: place.remote,

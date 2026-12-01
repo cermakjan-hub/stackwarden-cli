@@ -486,7 +486,7 @@ test("chooses a Vercel project's keys in the service detail and saves exactly th
 
 test("takes a project's last key off it, and says so instead of listing the account's", async ($, on) => {
   // The owner's panel on 30 Nov: the tokens chosen for one project showed on every other one too.
-  const unassigned = "None of the account's keys is chosen for this project. Choose the ones it uses in Claude Code.";
+  const unassigned = 'Choose the keys it uses.';
   const none = { type: 'keys', items: [], more: 0, stale: null, unassigned, manage: null };
   const cleared = {
     ...PANEL,
@@ -808,16 +808,37 @@ test('says a failure the next reading tries again as a quiet line, with no actio
 });
 
 // ADR 0088: while the setup runs, its step stands in for the warning, and says why a window opened.
-test('shows the setup step in place of a warning while the setup runs', async ($, on) => {
+test('shows the setup as checked steps, with what the scan found, in place of a warning', async ($, on) => {
   engine(on, [], {
     ...PANEL,
     status: { state: 'signed_out', action: 'sign_in', text: 'Your Vercel CLI is signed out', readAt: null },
-    setup: { text: 'Signing your Vercel CLI in: Vercel is open in your browser.' },
+    setup: {
+      finished: false,
+      steps: [
+        { id: 'connect', state: 'done', text: 'Connected to “Studio”' },
+        {
+          id: 'scan',
+          state: 'done',
+          text: 'Found Vercel and Resend',
+          rows: [
+            { name: 'Vercel', kind: 'hosting', file: '“.vercel/project.json”', line: 1, joins: 'cli' },
+            { name: 'Resend', kind: 'email', file: '“src/mail.ts”', line: 12, joins: 'card' },
+          ],
+        },
+        { id: 'answer', state: 'done', text: 'You said yes' },
+        { id: 'vercel', state: 'now', text: "Vercel is open in your browser: approve the Vercel CLI's sign-in there" },
+        { id: 'send', state: 'next', text: 'Read and send' },
+      ],
+    },
   });
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   expect(await ui.find({ type: 'Text', text: 'Setting up Stackwarden' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: /^Signing your Vercel CLI in/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '✓ Connected to “Studio”' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /^→ Vercel is open in your browser/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '○ Read and send' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'src/mail.ts:12' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '· connects through its CLI' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'Your Vercel CLI is signed out' })).toBeUndefined();
   expect(await ui.find({ type: 'Button', key: 'action' })).toBeUndefined();
   await ui.unmount();
@@ -902,7 +923,8 @@ test('switches this computer to another account from Home, by connecting it agai
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
   await ui.press({ key: 'nav-home' });
   await ui.press({ key: 'switch-account' });
-  expect(runs.filter((argv) => argv[2] === 'connect').map((argv) => argv.slice(2))).toEqual([['connect']]);
+  // `--panel`: connecting from here begins no setup (ADR 0088).
+  expect(runs.filter((argv) => argv[2] === 'connect').map((argv) => argv.slice(2))).toEqual([['connect', '--panel']]);
   // Connected again: the panel asks for the organization it now goes to.
   expect(runs.filter((argv) => argv[2] === 'view').length).toBeGreaterThan(0);
   await ui.unmount();
@@ -932,7 +954,7 @@ test('cancels a connection the browser waits for, and offers Switch account agai
   const cancelled = new Promise<void>((done) => (release = done));
   engine(on, runs, PANEL, [], 'v24.1.0', undefined, (argv) => {
     if (argv[2] !== 'connect') return undefined;
-    if (argv[3] === undefined) return Promise.resolve({ say: 'Opened.', next: 'connect_wait' });
+    if (argv[3] === '--panel') return Promise.resolve({ say: 'Opened.', next: 'connect_wait' });
     if (argv[3] === 'wait') return cancelled.then(() => ({ say: 'Connecting was cancelled.', next: 'done' }));
     release();
     return Promise.resolve({ say: 'Cancelled. This computer stays connected to “Kancl”.', next: 'done' });

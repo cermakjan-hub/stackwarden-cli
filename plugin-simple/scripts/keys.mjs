@@ -120,7 +120,7 @@ export function sortQuestion(data) {
   return {
     say:
       open > 0
-        ? `${String(open)} of the team's ${String(sorted.tokens.length)} Vercel tokens have no home yet: a home is one or more of the team's Vercel projects, or the whole team. Stackwarden proposes one for each, and saves it only on your yes.`
+        ? `${String(open)} of the team's ${String(sorted.tokens.length)} Vercel tokens have no home yet. A home is one or more of the team's Vercel projects, or the whole team.`
         : `Each of the team's ${String(sorted.tokens.length)} Vercel tokens has a home.`,
     next: open > 0 ? 'confirm_keys' : 'keys_sorted',
     tokens: sorted.tokens.map((token) => ({

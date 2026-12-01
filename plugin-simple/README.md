@@ -9,7 +9,7 @@ Say "I want to use Stackwarden" in a repo. Your Claude Code session then, on you
 3. asks you once, naming what the scan and each service it found would send;
 4. on your yes, reads your Vercel team through your Vercel CLI, when the repo uses Vercel, signing the CLI in first if you need to; then sends Stackwarden the reading and the repo's scan, and files the repo as a project, matched to its Vercel project.
 
-Each browser window is named in the chat before it opens, and the panel shows the setup's step (ADR 0088).
+Each browser window is named in the chat before it opens, each question comes with buttons to answer it, and the panel shows the setup's steps, each checked when done, with what the scan found (ADR 0088, `scripts/setup.mjs`).
 
 From then on it reads Vercel again when a session starts, at most every 15 minutes, in the background and without using the chat.
 
@@ -17,7 +17,7 @@ A panel beside the chat shows your Stackwarden organization, as the dashboard do
 
 ## What it does on your computer
 
-This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 240 KB, roughly 60k tokens.
+This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 250 KB, roughly 63k tokens.
 
 Everything runs in your own Claude Code session, on your computer. The plugin reads your repo, and your Vercel account through the Vercel CLI you installed and signed in to yourself. Nothing about your repo or your Vercel account goes to Stackwarden before you say yes in the chat. Connecting this computer, which comes first, sends its name.
 
@@ -114,11 +114,14 @@ All of it in `scripts/stackwarden.mjs`. Once this computer is connected, every r
 
 ## Install
 
-In Claude Code 2.1.330 or newer, with Node.js 22 or newer:
+In Claude Code 2.1.330 or newer, with Node.js 22 or newer, in a terminal:
 
 ```bash
-/plugin install stackwarden-simple --marketplace cermakjan-hub/stackwarden-simple
+claude plugin marketplace add https://github.com/cermakjan-hub/stackwarden-simple.git
+claude plugin install stackwarden-simple@stackwarden-simple
 ```
+
+Or in Claude Code's chat, `/plugin marketplace add https://github.com/cermakjan-hub/stackwarden-simple.git`, then `/plugin install stackwarden-simple@stackwarden-simple`. A plugin installed during a session is there at your next message. Stackwarden's earlier plugin, `stackwarden@stackwarden`, doesn't get in its way; `claude plugin uninstall stackwarden@stackwarden` removes it.
 
 For a Stackwarden on this computer, start Claude Code with `STACKWARDEN_URL=http://localhost:3000`.
 
