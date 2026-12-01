@@ -571,6 +571,96 @@ test("links to the provider's own pages to change the plan and manage the API ke
   await ui.unmount();
 });
 
+// The team's tokens with their homes (ADR 0084): two without one, each with Stackwarden's proposal, and
+// one with its project and Claude's note.
+const HOMES = {
+  ...PANEL,
+  team: {
+    ...PANEL.team,
+    homes: [
+      {
+        id: 'token_ci',
+        name: 'ci',
+        expiresAt: null,
+        home: null,
+        note: null,
+        noteBy: null,
+        proposal: { home: 'team', because: 'nothing links it to one project' },
+      },
+      {
+        id: 'token_blog',
+        name: 'blog-deploy',
+        expiresAt: null,
+        home: null,
+        note: null,
+        noteBy: null,
+        proposal: { home: { projects: ['prj_blog'] }, because: 'its name holds “blog”' },
+      },
+      {
+        id: 'token_web',
+        name: 'Web deploy',
+        expiresAt: null,
+        home: { projects: ['prj_web'] },
+        note: 'Deploys web from GitHub Actions',
+        noteBy: 'claude',
+        proposal: null,
+      },
+    ],
+  },
+};
+const keyRuns = (runs: string[][]) => runs.filter((argv) => argv[2] === 'keys').map((argv) => argv.slice(2));
+
+test("proposes a home for each new token on the team's Vercel page, and saves only on Save", async ($, on) => {
+  const runs: string[][] = [];
+  engine(on, runs, HOMES);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect(await ui.find({ type: 'Text', text: '2 Vercel tokens without a home' })).toBeDefined();
+  await ui.press({ key: 'homes-task-open' });
+  expect(
+    await ui.find({ type: 'Text', text: 'Proposed: Whole team, as nothing links it to one project' }),
+  ).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Proposed: blog, as its name holds “blog”' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'web · never expires' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: "Claude's note: Deploys web from GitHub Actions" })).toBeDefined();
+  // A token with a home has no Save: only Change and its note.
+  expect(await ui.find({ type: 'Button', key: 'home-accept-token_web' })).toBeUndefined();
+  expect(keyRuns(runs)).toEqual([]);
+  await ui.press({ key: 'home-accept-token_ci' });
+  await ui.press({ key: 'homes-save-all' });
+  expect(keyRuns(runs)).toEqual([
+    ['keys', 'save', '--ids', 'token_ci'],
+    ['keys', 'save', '--ids', 'all'],
+  ]);
+  await ui.unmount();
+});
+
+test("changes a token's home to its projects or the whole team, and writes its note", async ($, on) => {
+  const runs: string[][] = [];
+  engine(on, runs, HOMES);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  await ui.press({ key: 'service-vercel' });
+  await ui.press({ key: 'home-change-token_blog' });
+  await ui.press({ key: 'home-token_blog-prj_web' });
+  await ui.press({ key: 'home-token_blog-prj_blog' });
+  await ui.press({ key: 'home-save-token_blog' });
+  // The whole team unticks the projects ticked before it.
+  await ui.press({ key: 'home-change-token_web' });
+  await ui.press({ key: 'home-team-token_web' });
+  await ui.press({ key: 'home-save-token_web' });
+  await ui.press({ key: 'note-token_ci' });
+  await ui.input({ key: 'note-token_ci', text: 'Deploys from CI', kind: 'submit' });
+  expect(keyRuns(runs)).toEqual([
+    ['keys', 'save', '--ids', 'token_blog=prj_web,prj_blog'],
+    ['keys', 'save', '--ids', 'token_web=team'],
+    ['keys', 'save', '--ids', '--note', 'token_ci', 'Deploys from CI'],
+  ]);
+  await ui.unmount();
+});
+
 test("names the Vercel project matched to this repo on the repo's page", async ($, on) => {
   engine(on, []);
   await started($);

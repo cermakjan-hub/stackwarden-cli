@@ -131,6 +131,15 @@ interface Token {
   name: string;
   expiresAt: string | null;
 }
+/** A token's home: the whole team, or its projects by their Vercel IDs (ADR 0084). */
+type Home = 'team' | { projects: string[] };
+/** A token with its home, its note, and Stackwarden's proposal and why, when it has no home. */
+interface TokenHome extends Token {
+  home: Home | null;
+  note: string | null;
+  noteBy: 'person' | 'claude' | null;
+  proposal: { home: Home; because: string | null } | null;
+}
 interface PanelData {
   /** `quiet`: a reading that failed in a way the next one tries again, said as a line (ADR 0083). */
   status: { state: string; action: Action; text: string; readAt: string | null; quiet?: boolean };
@@ -141,6 +150,8 @@ interface PanelData {
     tokens: Token[] | null;
     /** Each Vercel project: whether it is this repo's, and the Stackwarden project it's in, if any. */
     projects: { id: string; name: string; keys: string[]; thisRepo: boolean; stackwarden: { name: string } | null }[];
+    /** Where each token belongs; absent or null before a reading from a Stackwarden that keeps it. */
+    homes?: TokenHome[] | null;
   } | null;
   view: View | null;
   /** Whether new versions arrive by themselves; null where the plugin isn't from its marketplace. */
@@ -225,6 +236,10 @@ let place: Place | null = null;
 let history: Place[] = [];
 let choosingFields: Picking | null = null;
 let choosingKeys: { project: string; keys: Set<string> } | null = null;
+/** A token whose home the person is changing: the projects ticked, or the whole team. */
+let changingHome: { token: string; projects: Set<string>; team: boolean } | null = null;
+/** A token whose note the person is writing, and the text so far. */
+let writingNote: { token: string; text: string } | null = null;
 let chosen: Chosen | null = null;
 let serviceSearch = '';
 /** This plugin's version, from its plugin.json, read at session start. */
@@ -463,17 +478,23 @@ function go($: EngineInterface, next: Place): void {
   redraw($, () => {
     if (place) history = [...history, place].slice(-20);
     place = next;
-    choosingFields = null;
-    choosingKeys = null;
+    closeChoices();
   });
+}
+
+/** Leaving a place closes what was open in it. */
+function closeChoices(): void {
+  choosingFields = null;
+  choosingKeys = null;
+  changingHome = null;
+  writingNote = null;
 }
 
 function back($: EngineInterface): void {
   redraw($, () => {
     place = history.at(-1) ?? { kind: 'home' };
     history = history.slice(0, -1);
-    choosingFields = null;
-    choosingKeys = null;
+    closeChoices();
   });
 }
 
@@ -883,7 +904,136 @@ export const register: Register = (on) => {
      * runs; the update says what it is doing, and once installed, what makes it run, as Claude Code
      * loads a plugin when a session starts or reloads. Drawn with `taskBox`, below, when Home is.
      */
+    // The team's tokens, on its Vercel page: where each belongs, Stackwarden's proposal for one with no
+    // home and why, and its note. Nothing is saved without the person's Save (ADR 0084).
+    const homes = panel.team?.homes ?? [];
+    const unsorted = homes.filter((token) => token.proposal);
+    const saveHomes = (args: string[]) => act($, 'keys', ['save', '--ids', ...args]);
+    const projectNames = new Map((panel.team?.projects ?? []).map((each) => [each.id, each.name]));
+    const homeWords = (home: Home) =>
+      home === 'team' ? 'Whole team' : home.projects.map((id) => projectNames.get(id) ?? id).join(', ');
+    const tick = (ticked: boolean, label: string) => `${ticked ? '☑' : '☐'} ${label}`;
+    /** Change: the team's projects to tick, or the whole team, which unticks them. */
+    const homePicker = (token: TokenHome, change: NonNullable<typeof changingHome>) => (
+      <Box key="change" flexDirection="row" flexWrap="wrap" alignItems="center" gap={space('lg')}>
+        {textButton(`home-team-${token.id}`, tick(change.team, 'Whole team'), () =>
+          redraw($, () => {
+            change.team = !change.team;
+            change.projects.clear();
+          }),
+        )}
+        {[...projectNames].map(([id, name]) =>
+          textButton(`home-${token.id}-${id}`, tick(change.projects.has(id), name), () =>
+            redraw($, () => {
+              change.team = false;
+              if (!change.projects.delete(id)) change.projects.add(id);
+            }),
+          ),
+        )}
+        {change.team || change.projects.size > 0
+          ? textButton(
+              `home-save-${token.id}`,
+              'Save',
+              () => {
+                changingHome = null;
+                return saveHomes([`${token.id}=${change.team ? 'team' : [...change.projects].join(',')}`]);
+              },
+              true,
+            )
+          : null}
+        {textButton(`home-cancel-${token.id}`, 'Cancel', () => redraw($, () => (changingHome = null)))}
+      </Box>
+    );
+    /** A note's field: Enter saves it, and an empty one clears the note. */
+    const noteField = (token: TokenHome, writing: NonNullable<typeof writingNote>) => (
+      <Box key="note-field" flexDirection="row" alignItems="center" gap={space('lg')}>
+        <Input
+          key={`note-${token.id}`}
+          placeholder="What is it for? Never the token itself."
+          value={writing.text}
+          submitLabel="save"
+          onInput={(value) => redraw($, () => (writing.text = value))}
+          onSubmit={(value) => {
+            writingNote = null;
+            void saveHomes(['--note', token.id, value]);
+          }}
+        />
+        {textButton(`note-cancel-${token.id}`, 'Cancel', () => redraw($, () => (writingNote = null)))}
+      </Box>
+    );
+    const tokenRow = (token: TokenHome) => {
+      const change = changingHome?.token === token.id ? changingHome : null;
+      const writing = writingNote?.token === token.id ? writingNote : null;
+      const open = (next: () => void) => () =>
+        redraw($, () => {
+          changingHome = null;
+          writingNote = null;
+          next();
+        });
+      return boxed(
+        `home-${token.id}`,
+        token.proposal ? 'suggestion' : 'subtle',
+        [
+          <Text key="name" weight="semibold">
+            {token.name}
+          </Text>,
+          meta(`${token.home ? homeWords(token.home) : 'No home yet'} · ${expiry(token)}`),
+          token.proposal ? (
+            <Text key="proposal" size="footnote">
+              {`Proposed: ${homeWords(token.proposal.home)}${token.proposal.because ? `, as ${token.proposal.because}` : ''}`}
+            </Text>
+          ) : null,
+          token.note && !writing
+            ? meta(`${token.noteBy === 'claude' ? "Claude's note" : 'Note'}: ${token.note}`)
+            : null,
+          change ? homePicker(token, change) : writing ? noteField(token, writing) : null,
+        ],
+        busy || change || writing
+          ? null
+          : [
+              token.proposal ? textButton(`home-accept-${token.id}`, 'Save', () => saveHomes([token.id]), true) : null,
+              textButton(
+                `home-change-${token.id}`,
+                'Change',
+                open(() => {
+                  const projects = token.home && token.home !== 'team' ? token.home.projects : [];
+                  changingHome = { token: token.id, projects: new Set(projects), team: token.home === 'team' };
+                }),
+              ),
+              textButton(
+                `note-${token.id}`,
+                token.note ? 'Edit note' : 'Add note',
+                open(() => (writingNote = { token: token.id, text: token.note ?? '' })),
+              ),
+            ],
+      );
+    };
+    const tokenHomes = () =>
+      homes.length === 0 ? null : (
+        <Box flexDirection="column" gap={space('sm')}>
+          {heading(
+            section(plural(homes.length, 'token')),
+            unsorted.length > 1 && !busy
+              ? textButton('homes-save-all', 'Save all', () => saveHomes(['all']), true)
+              : null,
+          )}
+          {meta(
+            "Where each of the team's tokens belongs. Stackwarden proposes a home for one with none, and saves it when you do.",
+          )}
+          {homes.map(tokenRow)}
+        </Box>
+      );
+
     const pluginTasks = () => [
+      unsorted.length > 0
+        ? taskBox(
+            'homes-task',
+            'info',
+            `${plural(unsorted.length, 'Vercel token')} without a home`,
+            'Stackwarden proposes one for each',
+            textButton('homes-task-open', 'Look', () => go($, { kind: 'service', provider: 'vercel', from: null })),
+          )
+        : null,
       newer && updated
         ? taskBox(
             'plugin-update-task',
@@ -1486,6 +1636,7 @@ export const register: Register = (on) => {
               )}
             </Box>
           ) : null}
+          {current.provider === 'vercel' ? tokenHomes() : null}
           {heading(
             section(plural(new Set(uses.map(({ project }) => project.id)).size, 'project')),
             fieldsButton('detail'),

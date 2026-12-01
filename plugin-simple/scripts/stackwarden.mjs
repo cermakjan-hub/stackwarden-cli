@@ -13,6 +13,8 @@
 //                                          with the files, lines and setting names that show it
 //   POST /api/ingest/link | keys | inbox   the person's pick of a Vercel project, a project's tokens, or
 //                                          their answer to a waiting service
+//   POST /api/ingest/key-choices           where each of the team's tokens belongs, by its ID: its
+//                                          projects or the whole team, why, and a note on what it is for
 //   GET  /api/reader/view                  the organization as the dashboard shows it, for the panel
 //
 // Never a key's value, a file's contents, or code. Only to stackwarden.vercel.app, or to a
@@ -51,6 +53,8 @@ const REFUSED = /** @type {Record<string, string>} */ ({
   no_account: "Stackwarden hasn't got this Vercel team yet: read Vercel first.",
   no_resource: "That Vercel project isn't in the team I read: read Vercel again.",
   unknown_key: "A token isn't one I read in this team: read Vercel again, then choose.",
+  no_key_homes: "This Stackwarden doesn't keep where tokens belong yet.",
+  invalid_key_choices: "Stackwarden couldn't take that: a note may be too long, or look like a key.",
   link_failed: "That service couldn't be linked: approve it on the dashboard, where you can pick.",
   invalid_scan: "Stackwarden couldn't take the scan: part of it didn't pass its checks.",
 });
@@ -113,6 +117,8 @@ export const sendLink = (/** @type {string} */ base, /** @type {string} */ key, 
   post(base, key, '/api/ingest/link', link);
 export const sendKeys = (/** @type {string} */ base, /** @type {string} */ key, /** @type {unknown} */ keys) =>
   post(base, key, '/api/ingest/keys', keys);
+export const sendKeyChoices = (/** @type {string} */ base, /** @type {string} */ key, /** @type {unknown} */ body) =>
+  post(base, key, '/api/ingest/key-choices', body);
 export const sendInbox = (/** @type {string} */ base, /** @type {string} */ key, /** @type {unknown} */ answer) =>
   post(base, key, '/api/ingest/inbox', answer);
 

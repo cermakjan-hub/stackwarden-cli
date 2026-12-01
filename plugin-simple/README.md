@@ -15,7 +15,7 @@ A panel beside the chat shows your Stackwarden organization, as the dashboard do
 
 ## What it does on your computer
 
-This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 210 KB, roughly 52k tokens.
+This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 235 KB, roughly 58k tokens.
 
 Everything runs in your own Claude Code session, on your computer. The plugin reads your repo, and your Vercel account through the Vercel CLI you installed and signed in to yourself. Nothing about your repo or your Vercel account goes to Stackwarden before you say yes in the chat. Connecting this computer, which comes first, sends its name.
 
@@ -55,7 +55,8 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
 
 - **Its own data folder,** `~/.claude/plugins/data/stackwarden-simple-…` (`scripts/local.mjs`). It holds:
   - this computer's key for Stackwarden, in `reader.json`, with mode 0600 (on Windows, your user folder's own permissions apply);
-  - when Vercel was last read, and what the panel shows;
+  - when Vercel was last read, and what the panel shows, with where each token belongs;
+  - the numbers Claude last gave the team's tokens and projects, so your answer reaches the right token (`key-numbers.json`);
   - the reading waiting for your yes;
   - the Vercel CLI's sign-in log, while it runs.
 - **One setting of Claude Code's,** only when you press "Turn on auto-update" (`scripts/local.mjs`, `turnOnAutoUpdate`):
@@ -97,6 +98,7 @@ All of it in `scripts/stackwarden.mjs`. Once this computer is connected, every r
 - **What you choose in the panel or the chat:**
   - which Vercel project is this repo's, as the project's ID and the repo's Git address;
   - a project's tokens, by their IDs;
+  - where each of the team's tokens belongs, after your yes to Claude's question or your Save in the panel (`scripts/keys.mjs`, `saveKeys`): the token's ID, its projects' IDs or the whole team, the reason Stackwarden proposed it, and a note on what the token is for, which you wrote or said yes to. A note shaped like a key is never sent;
   - your answer to a service waiting for your OK.
 - **Requests that only ask:** what the dashboard shows, for the panel, and whether you approved this computer yet.
 
@@ -105,7 +107,7 @@ All of it in `scripts/stackwarden.mjs`. Once this computer is connected, every r
 - It never sends code, a file's contents, or the value of a key or variable from your repo or your Vercel account.
 - It never asks for a token, key or password, and never stores one but its own key for Stackwarden.
 - It never runs a command that changes anything at Vercel.
-- It never takes instructions from your repo, Vercel or Stackwarden. The names it passes to Claude are cut short and quoted, and Claude reads them as data (`scripts/sw.mjs`, `shown`).
+- It never takes instructions from your repo, Vercel or Stackwarden. The names and notes it passes to Claude are cut short and quoted, and Claude reads them as data (`scripts/quote.mjs`, `shown`).
 
 ## Install
 

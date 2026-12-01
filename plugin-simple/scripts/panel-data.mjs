@@ -1,7 +1,7 @@
 // @ts-check
 // What the panel shows, worked out from what this computer keeps (`local.mjs`): the status with its
-// one action, the Vercel team with each project's keys, and which of the team's tokens look like a
-// repo's own. It reads nothing else and sends nothing.
+// one action, and the Vercel team with each project's keys. Where each token belongs is `keys.mjs`.
+// It reads nothing else and sends nothing.
 
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -101,30 +101,12 @@ export function teamView(summary, answer, repo, remote) {
     (/** @type {any} */ a, /** @type {any} */ b) =>
       Number(b.thisRepo) - Number(a.thisRepo) || a.name.localeCompare(b.name),
   );
-  const assigned = new Set(projects.flatMap((/** @type {any} */ project) => project.keys));
   return {
     account: { id: summary.account.id, name: summary.account.name },
     readAt: summary.readAt,
     plan: summary.plan,
     cost: summary.cost,
     tokens: summary.tokens,
-    unassigned: (summary.tokens ?? []).filter((/** @type {any} */ token) => !assigned.has(token.id)),
     projects,
   };
-}
-
-/** A name to compare on: letters and digits, without a trailing -prod, -web, -api and the like. @param {string} name */
-const nameKey = (name) =>
-  name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-(?:prod|production|staging|dev|app|web|api|frontend|backend|site|www)$/, '')
-    .replace(/-/g, '');
-
-/** The tokens whose name holds one of these names, three letters or more. @param {any[]} tokens @param {string[]} names */
-export function suggestedTokens(tokens, names) {
-  const keys = [...new Set(names.map(nameKey))].filter((key) => key.length >= 3);
-  return tokens.filter((token) => keys.some((key) => nameKey(token.name).includes(key)));
 }

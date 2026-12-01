@@ -15,7 +15,8 @@
 //   send [dir]               on the person's yes: what `read` kept, and the repo's scan
 //   pair listen --nonce <n>  the connection listener `connect` starts in the background
 //   link <id>|none [dir]     the person's pick of the repo's Vercel project
-//   keys suggest [dir] | keys <project> [<token>…]   a project's tokens (ADR 0077)
+//   keys sort | keys save …  where each of the team's tokens belongs, and its note (ADR 0084, keys.mjs)
+//   keys <project> [<token>…]  a project's tokens, from the panel's Choose keys (ADR 0077)
 //   view | inbox <id> approve|reject | panel [dir]   for the panel (ADR 0078)
 //   hook                     at session start: read and send again once the last is 15 minutes old
 //   autoupdate [on] | update the plugin's own updates (ADR 0079)
@@ -28,9 +29,11 @@ import { fileURLToPath } from 'node:url';
 import { findOnPath, run } from './cli.mjs';
 import { cancelConnecting, connect, listen, openBrowser, waitForApproval } from './connect.mjs';
 import { detect } from './detect.mjs';
+import { because, chooseKeys, keyLines, saveKeys, sortQuestion } from './keys.mjs';
 import * as local from './local.mjs';
-import { filedRepo, panelStatus, repoAt, repoKey, suggestedTokens, teamView } from './panel-data.mjs';
+import { filedRepo, panelStatus, repoAt, repoKey, teamView } from './panel-data.mjs';
 import { failure, urgent } from './problems.mjs';
+import { list, plain, shown } from './quote.mjs';
 import {
   accounts,
   addLater,
@@ -51,21 +54,6 @@ const VERCEL = recipe('vercel');
 const FRESH_MS = 15 * 60_000;
 const print = (/** @type {unknown} */ value) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 const answer = (/** @type {string} */ say, /** @type {string} */ next, data = {}) => print({ say, next, ...data });
-const list = (/** @type {string[]} */ names) =>
-  names.length > 5 ? `${names.slice(0, 5).join(', ')} and ${String(names.length - 5)} more` : names.join(', ');
-/**
- * A name from Vercel or Stackwarden, which anyone in a team can choose: at most 48 letters, digits,
- * spaces and plain punctuation. `shown` puts it in quotes for `say`, so it never reads as the
- * plugin's own words.
- */
-const plain = (/** @type {unknown} */ name) => {
-  const text = String(name ?? '')
-    .replace(/[^\p{L}\p{N} ._&'()+@/-]/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return text.length > 48 ? `${text.slice(0, 47)}…` : text || '?';
-};
-const shown = (/** @type {unknown} */ name) => `“${plain(name)}”`;
 const named = (/** @type {{ name?: unknown } | null | undefined} */ organization) =>
   organization?.name ? shown(organization.name) : 'Stackwarden';
 /** @param {{ id: string, name: string }[]} seen */
@@ -79,10 +67,10 @@ const args = at === -1 ? argv : [...argv.slice(0, at), ...argv.slice(at + 2)];
 const [command, ...rest] = args;
 const flag = (/** @type {string} */ name) => rest.includes(name);
 const valueOf = (/** @type {string} */ name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
-// The repo folder: the first plain argument, or the second after `link <id>` and `keys suggest`.
+// The repo folder: the first plain argument, or the second after `link <id>`.
 const positional = rest.filter((part, index) => !part.startsWith('--') && !rest[index - 1]?.startsWith('--'));
 const dir = resolve(
-  (command === 'link' || command === 'keys'
+  (command === 'link'
     ? positional[1]
     : ['scan', 'status', 'read', 'send', 'panel'].includes(String(command))
       ? positional[0]
@@ -208,7 +196,11 @@ async function main(data) {
     local.updatePanelFile(data, (file) => ({
       ...file,
       summaries: stored?.summary ? { ...file.summaries, vercel: stored.summary } : file.summaries,
-      answers: { ...file.answers, vercel: { account: reading.account, at: now, resources: stored?.resources ?? [] } },
+      // Each token's home and Stackwarden's proposals, from a Stackwarden that keeps them (ADR 0084).
+      answers: {
+        ...file.answers,
+        vercel: { account: reading.account, at: now, resources: stored?.resources ?? [], keys: stored?.keys ?? null },
+      },
     }));
     round({ outcome: 'sent', signedOut: false, message: 'Read and sent.' });
     const state = local.state(data);
@@ -226,6 +218,14 @@ async function main(data) {
     } catch {
       // The panel shows what it had.
     }
+  };
+
+  /** The setup's last step: one question about the team's tokens, when any has no home (ADR 0084). */
+  const thenKeys = (/** @type {string} */ say) => {
+    const question = sortQuestion(data);
+    return question?.next === 'confirm_keys'
+      ? print({ ...question, say: `${say}\n${question.say}` })
+      : answer(say, 'done');
   };
 
   switch (command) {
@@ -442,7 +442,7 @@ async function main(data) {
           question: 'Which of these Vercel projects is this app?',
         });
       }
-      return answer(`${project}.${matched}${sent}`, 'done');
+      return thenKeys(`${project}.${matched}${sent}`);
     }
     case 'link': {
       const filed = filedRepo(local.panelFile(data), place);
@@ -451,7 +451,7 @@ async function main(data) {
         return answer('Send the repo to Stackwarden first.', 'send');
       if (choice === 'none') {
         local.rememberNoVercel(data, filed.remote);
-        return answer('OK: this app has no Vercel project.', 'done');
+        return thenKeys('OK: this app has no Vercel project.');
       }
       const linked = await stackwarden.sendLink(base, organization.key, {
         remote: filed.remote,
@@ -466,13 +466,18 @@ async function main(data) {
         },
       }));
       await keepView();
-      return answer(
+      return thenKeys(
         `I matched ${shown(linked.project.name)} to your Vercel project ${shown(linked.linked.name)}: ${linked.project.url}`,
-        'done',
       );
     }
     case 'keys':
-      return keys(data, config, base, place, keepView);
+      if (rest[0] === 'sort')
+        return print(sortQuestion(data) ?? { say: 'Read Vercel first, then sort its tokens.', next: 'read' });
+      return print(
+        rest[0] === 'save'
+          ? await saveKeys(data, config, base, rest.slice(1), keepView)
+          : await chooseKeys(data, config, base, rest, keepView),
+      );
     case 'view':
       if (!organization) return print(OFFLINE);
       await keepView();
@@ -514,7 +519,18 @@ async function main(data) {
           remote: place.remote,
           filed: filed ? { project: filed.project, unread: filed.unread } : null,
         },
-        team: summary ? teamView(summary, file.answers.vercel, filed, place.remote) : null,
+        team: summary
+          ? {
+              ...teamView(summary, file.answers.vercel, filed, place.remote),
+              // Where each token belongs, with Stackwarden's proposal and why (ADR 0084); null before
+              // a reading from a Stackwarden that keeps it.
+              homes:
+                keyLines(summary, file.answers.vercel)?.tokens.map(({ line, proposal, ...token }) => ({
+                  ...token,
+                  proposal: proposal && { home: proposal.home, because: because(proposal.reason) },
+                })) ?? null,
+            }
+          : null,
         view: file.view,
         plugin: { autoUpdate: from ? local.autoUpdateState(from.marketplace) : null },
         links: {
@@ -566,72 +582,6 @@ async function main(data) {
           'Commands: scan, status, install, login [wait], connect [wait], team <id>, read, send, link <id>|none, keys, view, inbox, panel, hook, autoupdate [on], update',
       });
   }
-}
-
-/**
- * `keys suggest`: the team's tokens, with those whose name looks like the repo's. `keys <project>
- * [<token>…]`: exactly the tokens that Vercel project uses (ADR 0077).
- * @param {string} data @param {local.Config | null} config @param {string} base @param {{ root: string, remote: string | null }} place @param {() => Promise<void>} keepView
- */
-async function keys(data, config, base, place, keepView) {
-  const file = local.panelFile(data);
-  const summary = file.summaries.vercel;
-  const [first, ...chosen] = rest;
-  if (first === 'suggest') {
-    const team = summary ? teamView(summary, file.answers.vercel, filedRepo(file, place), place.remote) : null;
-    const projects = team?.projects.filter((/** @type {any} */ project) => project.thisRepo) ?? [];
-    if (!team?.tokens?.length || projects.length === 0)
-      return answer('There are no Vercel tokens to choose for this app.', 'done');
-    const assigned = new Set(projects.flatMap((/** @type {any} */ project) => project.keys));
-    const names = [
-      place.remote?.split('/').at(-1) ?? '',
-      ...projects.map((/** @type {any} */ project) => project.name),
-    ];
-    const suggested =
-      assigned.size > 0
-        ? team.tokens.filter((/** @type {any} */ token) => assigned.has(token.id))
-        : suggestedTokens(team.tokens, names);
-    const entry = (/** @type {any} */ each) => ({ id: each.id, name: plain(each.name) });
-    return answer('A Vercel token reaches the whole team, so only you know which ones this app uses.', 'confirm_keys', {
-      projects: projects.map(entry),
-      suggested: suggested.map(entry),
-      tokens: team.tokens.map(entry),
-      question:
-        suggested.length > 0
-          ? `Which of the team's tokens does this app use? These look like its own: ${list(suggested.map((/** @type {any} */ token) => shown(token.name)))}.`
-          : "Which of the team's tokens does this app use, if any?",
-    });
-  }
-  const organization = config?.organizations[0];
-  const project = summary?.projects.find((/** @type {any} */ each) => each.id === first);
-  if (!config || !organization || !summary || !project)
-    return answer('Read Vercel first, then choose the tokens of one of its projects.', 'read');
-  const names = new Map((summary.tokens ?? []).map((/** @type {any} */ token) => [token.id, token.name]));
-  const set = await stackwarden.sendKeys(base, organization.key, {
-    provider: 'vercel',
-    account: summary.account.id,
-    project: project.id,
-    keys: chosen.filter((id) => names.has(id)),
-  });
-  local.updatePanelFile(data, (kept) => {
-    const known = kept.answers.vercel;
-    if (known?.account !== summary.account.id) return kept;
-    const resources = known.resources.some((/** @type {any} */ each) => each.externalId === set.resource.externalId)
-      ? known.resources.map((/** @type {any} */ each) =>
-          each.externalId === set.resource.externalId ? set.resource : each,
-        )
-      : [...known.resources, set.resource];
-    return { ...kept, answers: { ...kept.answers, vercel: { ...known, resources } } };
-  });
-  await keepView();
-  const used = set.resource.keys.map((/** @type {string} */ id) => shown(names.get(id) ?? id));
-  return answer(
-    used.length > 0
-      ? `${shown(project.name)} uses ${list(used)}.`
-      : `${shown(project.name)} uses none of the team's tokens.`,
-    'done',
-    { keys: set.resource.keys },
-  );
 }
 
 /**
