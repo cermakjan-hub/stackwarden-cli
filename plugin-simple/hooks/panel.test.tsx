@@ -807,6 +807,22 @@ test('says a failure the next reading tries again as a quiet line, with no actio
   await ui.unmount();
 });
 
+// ADR 0088: while the setup runs, its step stands in for the warning, and says why a window opened.
+test('shows the setup step in place of a warning while the setup runs', async ($, on) => {
+  engine(on, [], {
+    ...PANEL,
+    status: { state: 'signed_out', action: 'sign_in', text: 'Your Vercel CLI is signed out', readAt: null },
+    setup: { text: 'Signing your Vercel CLI in: Vercel is open in your browser.' },
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: 'Setting up Stackwarden' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /^Signing your Vercel CLI in/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Your Vercel CLI is signed out' })).toBeUndefined();
+  expect(await ui.find({ type: 'Button', key: 'action' })).toBeUndefined();
+  await ui.unmount();
+});
+
 test('shows a failure the person can act on in a warning with its action', async ($, on) => {
   engine(on, [], {
     ...PANEL,

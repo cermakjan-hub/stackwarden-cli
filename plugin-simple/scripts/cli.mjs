@@ -3,7 +3,9 @@
 // would, and answers what it printed. It finds the program on PATH, starts it without a shell, in
 // the plugin's data folder, with the provider's own variables cleared so no stray token or setting
 // reaches it, and stops it after two minutes or 64 MiB of output.
-// It installs nothing, signs nothing in by itself, and runs only the commands a connector lists.
+// It installs nothing, signs nothing in by itself, and runs only the commands a connector lists. A
+// signed-out CLI that starts its own sign-in for a read, as the Vercel CLI does even with
+// `--non-interactive`, is stopped as soon as it says so, and answers as signed out (ADR 0088).
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -11,6 +13,10 @@ import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 
 const TIMEOUT_MS = 120_000;
 const MAX_OUTPUT = 64 * 1024 * 1024;
+/** What a CLI prints as it starts a sign-in of its own, before it opens the browser. */
+const SIGN_IN_STARTS = /no existing credentials found|starting login flow|\/oauth\/device/i;
+const SIGNED_OUT =
+  'Not signed in: the CLI started its own sign-in, which was stopped. Please log in with its login command.';
 
 /** @typedef {{ file: string, prefix: string[] }} Program */
 /** @typedef {{ exitCode: number, stdout: string, stderr: string }} Result */
@@ -109,9 +115,14 @@ function start(program, args, { cwd, clear, set }) {
       child.kill();
     };
     const timer = setTimeout(() => stop('The CLI took too long.'), TIMEOUT_MS);
+    // Only the last bit of output is searched, with the chunk before it, since a phrase may span two.
+    let tail = '';
     const collect = (/** @type {Buffer[]} */ into) => (/** @type {Buffer} */ chunk) => {
       size += chunk.length;
-      if (size > MAX_OUTPUT) stop('The CLI printed too much.');
+      if (stopped) return;
+      tail = (tail + chunk.toString('utf8')).slice(-400);
+      if (SIGN_IN_STARTS.test(tail)) stop(SIGNED_OUT);
+      else if (size > MAX_OUTPUT) stop('The CLI printed too much.');
       else into.push(chunk);
     };
     child.stdout.on('data', collect(out));

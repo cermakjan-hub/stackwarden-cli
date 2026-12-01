@@ -129,7 +129,11 @@ const PANEL_PARTS = /** @type {const} */ (['summaries', 'rounds', 'repos', 'scan
 export function panelFile(folder) {
   const file = readJson(join(folder, 'panel-summary.json'));
   /** @type {Record<string, any>} */
-  const kept = { view: isObject(file) && isObject(file.view) ? file.view : null };
+  const kept = {
+    view: isObject(file) && isObject(file.view) ? file.view : null,
+    // The setup's step while it runs, for the panel to show (ADR 0088); null once it is done.
+    setup: isObject(file) && isObject(file.setup) ? file.setup : null,
+  };
   for (const part of PANEL_PARTS) kept[part] = isObject(file) && isObject(file[part]) ? file[part] : {};
   return kept;
 }

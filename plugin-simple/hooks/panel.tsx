@@ -144,6 +144,8 @@ interface PanelData {
   /** `quiet`: a reading that failed in a way the next one tries again, said as a line (ADR 0083). */
   status: { state: string; action: Action; text: string; readAt: string | null; quiet?: boolean };
   organization: string | null;
+  /** The setup's step while it runs, from the plugin's scripts (ADR 0088); absent from older ones. */
+  setup?: { text: string } | null;
   repo: { name: string; remote: string | null; filed: { project: { name: string; url: string } } | null };
   team: {
     account: { id: string };
@@ -382,7 +384,8 @@ async function refreshView($: EngineInterface): Promise<void> {
 async function untilDone($: EngineInterface, command: string, waiting: string): Promise<Answer> {
   let answer = asAnswer(await sw($, [command], LONG_MS));
   for (let tries = 0; answer.next === waiting && tries < 6 && !cancelling; tries += 1) {
-    answer = asAnswer(await sw($, [command, 'wait'], LONG_MS));
+    // `--panel`: a connection made here ends connected, without the setup's scan (ADR 0088).
+    answer = asAnswer(await sw($, [command, 'wait', '--panel'], LONG_MS));
   }
   // Cancelled while the listener was still starting: stop it now that it has.
   return cancelling ? asAnswer(await sw($, [command, 'cancel'], SHORT_MS)) : answer;
@@ -793,31 +796,44 @@ export const register: Register = (on) => {
     const panel = data;
     const view = panel.view;
 
-    const status =
-      panel.status.state === 'connected' ? null : panel.status.quiet ? (
-        meta(panel.status.text)
-      ) : (
-        <Box
-          flexDirection="column"
-          gap={space('xs')}
-          borderStyle="round"
-          borderColor="warning"
-          paddingX={1}
-          paddingY={space('xs')}
-        >
-          <Text color="warning" weight="semibold">
-            {panel.status.text}
-          </Text>
-          {build && panel.status.state === 'not_connected'
-            ? meta('A local build keeps a connection of its own: approve it once, then Refresh.')
-            : null}
-          {busy ? null : (
-            <Box flexDirection="row">
-              {textButton('action', ACTION_LABELS[panel.status.action], () => act($, panel.status.action), true)}
-            </Box>
-          )}
-        </Box>
-      );
+    // While the setup runs, its step stands in for the status: a signed-out CLI or an unread team is
+    // what the setup is about to fix, and each window it opens is said here, model or not (ADR 0088).
+    const status = panel.setup ? (
+      <Box
+        flexDirection="column"
+        gap={space('xs')}
+        borderStyle="round"
+        borderColor="suggestion"
+        paddingX={1}
+        paddingY={space('xs')}
+      >
+        <Text weight="semibold">Setting up Stackwarden</Text>
+        <Text>{panel.setup.text}</Text>
+      </Box>
+    ) : panel.status.state === 'connected' ? null : panel.status.quiet ? (
+      meta(panel.status.text)
+    ) : (
+      <Box
+        flexDirection="column"
+        gap={space('xs')}
+        borderStyle="round"
+        borderColor="warning"
+        paddingX={1}
+        paddingY={space('xs')}
+      >
+        <Text color="warning" weight="semibold">
+          {panel.status.text}
+        </Text>
+        {build && panel.status.state === 'not_connected'
+          ? meta('A local build keeps a connection of its own: approve it once, then Refresh.')
+          : null}
+        {busy ? null : (
+          <Box flexDirection="row">
+            {textButton('action', ACTION_LABELS[panel.status.action], () => act($, panel.status.action), true)}
+          </Box>
+        )}
+      </Box>
+    );
 
     // A connection the browser waits for says so in a box of its own, with a way out: the person may
     // have closed the page, or be signed in to the wrong account.

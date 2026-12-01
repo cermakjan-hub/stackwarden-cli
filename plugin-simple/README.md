@@ -4,10 +4,12 @@ The Stackwarden plugin for Claude Code: it keeps track of what each of your apps
 
 Say "I want to use Stackwarden" in a repo. Your Claude Code session then, on your computer:
 
-1. looks through the repo for the services it uses, and sends nothing;
-2. connects this computer to your Stackwarden organization: you approve it once in your browser, signing up with GitHub if you're new;
-3. reads your Vercel team through the Vercel CLI you're signed in to, and keeps it here;
-4. asks you once, then sends Stackwarden the reading and the repo's scan, and files the repo as a project, matched to its Vercel project.
+1. connects this computer to your Stackwarden organization: you approve it once in your browser, signing up with GitHub if you're new, and the panel then shows the organization;
+2. looks through the repo for the services it uses, runs no CLI and sends nothing, and says what it found;
+3. asks you once, naming what the scan and each service it found would send;
+4. on your yes, reads your Vercel team through your Vercel CLI, when the repo uses Vercel, signing the CLI in first if you need to; then sends Stackwarden the reading and the repo's scan, and files the repo as a project, matched to its Vercel project.
+
+Each browser window is named in the chat before it opens, and the panel shows the setup's step (ADR 0088).
 
 From then on it reads Vercel again when a session starts, at most every 15 minutes, in the background and without using the chat.
 
@@ -15,15 +17,15 @@ A panel beside the chat shows your Stackwarden organization, as the dashboard do
 
 ## What it does on your computer
 
-This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 235 KB, roughly 58k tokens.
+This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 240 KB, roughly 60k tokens.
 
 Everything runs in your own Claude Code session, on your computer. The plugin reads your repo, and your Vercel account through the Vercel CLI you installed and signed in to yourself. Nothing about your repo or your Vercel account goes to Stackwarden before you say yes in the chat. Connecting this computer, which comes first, sends its name.
 
 ### What it runs
 
 - **Node.js scripts in `scripts/`**, started by the setup skill, by the panel, and by one hook at session start (`hooks/hooks.json`).
-- **Your Vercel CLI**, found on your PATH (`scripts/cli.mjs`), with only the read commands its recipe lists (`scripts/connectors/vercel.json`): `vercel api` GETs of teams, your user, projects, deployments, domains, Web Analytics visits and billing charges; `vercel usage --json`; `vercel tokens list --json`. Every run gets `--non-interactive`, and a list of several pages gets `--paginate`, so the CLI fetches them all in one run. The Vercel CLI's own variables (`VERCEL_*`) are cleared, so no stray token reaches it. `scripts/read.mjs` refuses any flag that sends data, sets a method or header, or asks for a decrypted value. A reading runs at most four at once, across every CLI it reads (`scripts/cli.mjs`, `run`); a reading of a team with a few projects takes about 10 seconds. A command Vercel asks to wait on, or that fails on Vercel's side or without a status, runs at most twice more, after 2 and 8 seconds (`scripts/read.mjs`, `runWithRetries`).
-- **`vercel login`**, only when you press "Sign in to Vercel" or ask Claude to sign in: Vercel's own sign-in, approved by you in your browser (`scripts/read.mjs`, `signIn`).
+- **Your Vercel CLI**, found on your PATH (`scripts/cli.mjs`), with only the read commands its recipe lists (`scripts/connectors/vercel.json`): `vercel api` GETs of teams, your user, projects, deployments, domains, Web Analytics visits and billing charges; `vercel usage --json`; `vercel tokens list --json`. Every run gets `--non-interactive`, and a list of several pages gets `--paginate`, so the CLI fetches them all in one run. A signed-out Vercel CLI starts its own browser sign-in even then; the run is stopped at its first words, before any window opens, and counts as signed out (`scripts/cli.mjs`). The CLI runs only for a repo that uses Vercel, or that you say runs on it, and only after your yes; the scan never runs it. The Vercel CLI's own variables (`VERCEL_*`) are cleared, so no stray token reaches it. `scripts/read.mjs` refuses any flag that sends data, sets a method or header, or asks for a decrypted value. A reading runs at most four at once, across every CLI it reads (`scripts/cli.mjs`, `run`); a reading of a team with a few projects takes about 10 seconds. A command Vercel asks to wait on, or that fails on Vercel's side or without a status, runs at most twice more, after 2 and 8 seconds (`scripts/read.mjs`, `runWithRetries`).
+- **`vercel login`**, only when the setup finds your Vercel CLI signed out after your yes, when you press "Sign in to Vercel", or when you ask Claude to sign in: Vercel's own sign-in, approved by you in your browser (`scripts/read.mjs`, `signIn`).
 - **Your browser**, opened at Stackwarden's page to connect this computer, and only at the Stackwarden address this computer connects to (`scripts/sw.mjs`, `openBrowser`). "Switch account" in the panel connects it again: the new connection replaces this computer's key, the old one is revoked, and another organization gets nothing before your yes in the chat (`scripts/connect.mjs`, `keep`).
 - **`claude plugin update`**, only when you press "Update now" in the panel (`scripts/sw.mjs`, `update`).
 - **The panel** (`hooks/panel.tsx`), a Claude Code mod, which opens beside the chat in every session. To notice the plugin's own steps, it sees the text of each Bash and PowerShell command the session runs, and keeps none of it. After an update, pressing its "/reload-plugins" puts that command in the chat's message box for you to send, and without Node.js, "Ask Claude to install it" puts that ask there; it reads the box first only so as not to write over a message you typed, and keeps none of it.
@@ -55,7 +57,7 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
 
 - **Its own data folder,** `~/.claude/plugins/data/stackwarden-simple-…` (`scripts/local.mjs`). It holds:
   - this computer's key for Stackwarden, in `reader.json`, with mode 0600 (on Windows, your user folder's own permissions apply);
-  - when Vercel was last read, and what the panel shows, with where each token belongs;
+  - when Vercel was last read, and what the panel shows, with where each token belongs and the setup's step while it runs;
   - the numbers Claude last gave the team's tokens and projects, so your answer reaches the right token (`key-numbers.json`);
   - the reading waiting for your yes;
   - the Vercel CLI's sign-in log, while it runs.

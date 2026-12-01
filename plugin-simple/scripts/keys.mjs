@@ -68,11 +68,20 @@ export function keyLines(summary, answer) {
     };
   });
   const ordered = [...tokens.filter((token) => !token.home), ...tokens.filter((token) => token.home)];
-  /** @type {{ number: number, id: string, name: string }[]} */
+  // The Stackwarden project each Vercel project is in, if any: a home is a Vercel project, which a
+  // person may never have scanned (ADR 0088).
+  const inStackwarden = new Map(
+    (answer.resources ?? []).map((/** @type {any} */ resource) => [
+      resource.externalId,
+      resource.project?.name ?? null,
+    ]),
+  );
+  /** @type {{ number: number, id: string, name: string, stackwarden: string | null }[]} */
   const projects = summary.projects.map((/** @type {any} */ project, /** @type {number} */ index) => ({
     number: index + 1,
     id: String(project.id),
     name: String(project.name),
+    stackwarden: inStackwarden.get(project.id) ?? null,
   }));
   return {
     account: String(summary.account.id),
@@ -81,11 +90,15 @@ export function keyLines(summary, answer) {
   };
 }
 
-/** A home in words: the whole team, or its projects' names in quotes. @param {any} home @param {Map<string, string>} names */
+/**
+ * A home in words: the whole team, or its Vercel projects' names in quotes, said as Vercel projects
+ * so none reads as a Stackwarden project (ADR 0088).
+ * @param {any} home @param {Map<string, string>} names
+ */
 const homeWords = (home, names) =>
   home === 'team'
     ? 'the whole team'
-    : list(home.projects.map((/** @type {string} */ id) => shown(names.get(id) ?? id)));
+    : `the Vercel project${home.projects.length > 1 ? 's' : ''} ${list(home.projects.map((/** @type {string} */ id) => shown(names.get(id) ?? id)))}`;
 
 /**
  * The one question about the team's tokens, at the end of the setup or on "sort my tokens": every
@@ -107,7 +120,7 @@ export function sortQuestion(data) {
   return {
     say:
       open > 0
-        ? `${String(open)} of the team's ${String(sorted.tokens.length)} Vercel tokens have no home yet. Stackwarden proposes one for each, and saves it only on your yes.`
+        ? `${String(open)} of the team's ${String(sorted.tokens.length)} Vercel tokens have no home yet: a home is one or more of the team's Vercel projects, or the whole team. Stackwarden proposes one for each, and saves it only on your yes.`
         : `Each of the team's ${String(sorted.tokens.length)} Vercel tokens has a home.`,
     next: open > 0 ? 'confirm_keys' : 'keys_sorted',
     tokens: sorted.tokens.map((token) => ({
@@ -124,7 +137,12 @@ export function sortQuestion(data) {
       note: token.note ? shown(token.note, 100) : null,
       ...(token.note ? { noteBy: token.noteBy } : {}),
     })),
-    projects: sorted.projects.map((project) => ({ number: project.number, name: plain(project.name) })),
+    // Each Vercel project, and the Stackwarden project it's in, or null when it's in none yet.
+    projects: sorted.projects.map((project) => ({
+      number: project.number,
+      name: plain(project.name),
+      stackwarden: project.stackwarden === null ? null : plain(project.stackwarden),
+    })),
   };
 }
 
