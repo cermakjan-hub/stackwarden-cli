@@ -115,14 +115,15 @@ All of it in `scripts/stackwarden.mjs`. Once this computer is connected, every r
 
 ## Install
 
-In Claude Code 2.1.330 or newer, with Node.js 22 or newer, in a terminal:
+In Claude Code 2.1.330 or newer, with Node.js 22 or newer, in a terminal. It adds the marketplace first, unless it is already added:
 
 ```bash
-claude plugin marketplace add https://github.com/cermakjan-hub/stackwarden-cli.git
-claude plugin install stackwarden-cli@stackwarden-cli
+claude plugin install stackwarden-cli --marketplace https://github.com/cermakjan-hub/stackwarden-cli.git
 ```
 
 Or in Claude Code's chat, `/plugin marketplace add https://github.com/cermakjan-hub/stackwarden-cli.git`, then `/plugin install stackwarden-cli@stackwarden-cli`. A plugin installed during a session is there at your next message. Stackwarden's earlier plugin, `stackwarden@stackwarden`, doesn't get in its way; `claude plugin uninstall stackwarden@stackwarden` removes it.
+
+`claude plugin uninstall stackwarden-cli@stackwarden-cli` removes this plugin, its hook, its panel and its data folder. This computer's key stays listed under API keys in Stackwarden's settings, as "Session readings only", where you can revoke it.
 
 For a Stackwarden on this computer, start Claude Code with `STACKWARDEN_URL=http://localhost:3000`.
 

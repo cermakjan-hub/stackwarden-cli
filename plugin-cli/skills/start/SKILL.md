@@ -3,6 +3,7 @@ name: start
 description: Sets this repo up in Stackwarden from the person's own Claude Code session - looks through the repo here, reads their Vercel account through the Vercel CLI they are signed in to, and after one yes sends Stackwarden what its README lists. Also reads Vercel again, signs the Vercel CLI in, connects this computer, sorts the team's tokens into projects and notes what each is for, or updates the plugin, when asked.
 when_to_use: 'For example "I want to use Stackwarden", "set up Stackwarden here", "add this repo to Stackwarden", "connect my Vercel to Stackwarden", "sign in to Vercel", "sort my tokens" or "update Stackwarden".'
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/sw.mjs" --data "${CLAUDE_PLUGIN_DATA}" *)
+effort: low
 ---
 
 # Stackwarden
