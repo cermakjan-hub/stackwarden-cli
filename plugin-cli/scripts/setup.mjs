@@ -27,14 +27,18 @@ const TO_COME = /** @type {Record<StepId, string>} */ ({
 });
 /** A finished setup stays in the panel this long, then the panel shows the organization alone. */
 const SHOWN_AFTER_MS = 10 * 60_000;
-/** One that stopped half way is let go after this long. */
-const KEPT_MS = 2 * 3600_000;
+/**
+ * One that stopped half way is let go after this long. While a setup runs, the panel shows its steps
+ * alone (round 6), so one the person left goes before long.
+ */
+const KEPT_MS = 30 * 60_000;
 
 /**
  * Sets one step, and marks the steps before it done. Only `start` and `connect` begin a setup; any
- * other step changes one under way and leaves the panel alone otherwise.
+ * other step changes one under way and leaves the panel alone otherwise. `url` is the page a window
+ * opened at, for the panel to offer when it didn't open.
  * @param {string} data @param {StepId} id @param {StepState} state @param {string} text
- * @param {{ begin?: boolean, rows?: unknown[], vercel?: boolean }} [extra]
+ * @param {{ begin?: boolean, rows?: unknown[], vercel?: boolean, url?: string | null }} [extra]
  */
 export function step(data, id, state, text, extra = {}) {
   local.updatePanelFile(data, (file) => {
@@ -44,7 +48,7 @@ export function step(data, id, state, text, extra = {}) {
     const steps = { ...(running?.steps ?? {}) };
     for (const earlier of STEPS.slice(0, STEPS.indexOf(id)))
       if (steps[earlier]?.state !== 'done') steps[earlier] = { state: 'done', text: steps[earlier]?.text ?? null };
-    steps[id] = { state, text, ...(extra.rows ? { rows: extra.rows } : {}) };
+    steps[id] = { state, text, ...(extra.rows ? { rows: extra.rows } : {}), ...(extra.url ? { url: extra.url } : {}) };
     const vercel = extra.vercel ?? running?.vercel ?? true;
     return { ...file, setup: { at: new Date().toISOString(), vercel, steps } };
   });
@@ -74,6 +78,7 @@ export function setupView(file, now = Date.now()) {
   const since = now - Date.parse(String(setup.finished ?? setup.at));
   if (since > (setup.finished ? SHOWN_AFTER_MS : KEPT_MS)) return null;
   return {
+    started: true,
     finished: Boolean(setup.finished),
     steps: STEPS.filter((id) => id !== 'vercel' || setup.vercel !== false).map((id) => {
       const kept = setup.steps?.[id];
@@ -82,10 +87,21 @@ export function setupView(file, now = Date.now()) {
         state: kept?.state ?? 'next',
         text: String(kept?.text ?? TO_COME[id]),
         ...(Array.isArray(kept?.rows) ? { rows: kept.rows } : {}),
+        ...(kept?.state === 'now' && typeof kept.url === 'string' ? { url: kept.url } : {}),
       };
     }),
   };
 }
+
+/**
+ * The setup's steps before it starts, every one still to come: what the panel shows on a computer
+ * not yet connected, so the steps the chat will take are there from the install (round 6).
+ */
+export const toCome = () => ({
+  started: false,
+  finished: false,
+  steps: STEPS.map((id) => ({ id, state: /** @type {StepState} */ ('next'), text: TO_COME[id] })),
+});
 
 /**
  * Looks through the repo here and answers what it found, as rows. It runs no CLI and sends nothing.

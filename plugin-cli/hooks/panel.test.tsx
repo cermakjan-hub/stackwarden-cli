@@ -926,12 +926,78 @@ const fromMarketplace = (latest: string, autoUpdate: boolean | null) => ({
   plugin: { autoUpdate },
 });
 
+/** A connected computer in a repo no Stackwarden project holds, Vercel not read yet. */
+const NOT_SCANNED = {
+  ...PANEL,
+  status: { state: 'not_read', action: 'refresh', text: 'Vercel not read yet', readAt: null },
+  repo: { name: 'blog', remote: 'github.com/acme/blog', filed: null },
+};
+
 // Round 5: a connected computer whose repo isn't set up showed "Vercel not read yet · Read again".
-test('shows what comes next for a repo not set up, with a way into the chat, rather than a warning', async ($, on) => {
+// Round 6: the owner asked that it say the repo isn't scanned yet.
+test("says a repo isn't scanned yet, with a way into the chat, rather than a warning", async ($, on) => {
+  const runs: string[][] = [];
+  engine(on, runs, NOT_SCANNED);
+  const filled: string[] = [];
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }));
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text);
+    return { isFilled: true };
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: "This repo isn't scanned yet" })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Vercel not read yet' })).toBeUndefined();
+  expect((await ui.find({ type: 'Button', key: 'setup-start' }))?.props.label).toBe('Scan it in the chat');
+  await ui.press({ key: 'setup-start' });
+  expect(filled).toEqual(['Set up Stackwarden here']);
+  // The panel puts the words in the chat's box; the person sends them.
+  expect(runs.filter((argv) => argv[2] === 'send')).toEqual([]);
+  await ui.unmount();
+});
+
+test('stops offering to set a repo up once the person says it is not this repo, in every panel', async ($, on) => {
+  const runs: string[][] = [];
+  engine(on, runs, NOT_SCANNED);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'setup-skip' });
+  expect(runs.find((argv) => argv[2] === 'repo')?.slice(2, 4)).toEqual(['repo', 'skip']);
+  expect(await ui.find({ type: 'Text', text: "This repo isn't scanned yet" })).toBeUndefined();
+  await ui.unmount();
+});
+
+// Round 6: a repo another computer put in Stackwarden is set up, whatever this computer sent.
+test('offers no setup for a repo already in a Stackwarden project', async ($, on) => {
+  engine(on, [], { ...NOT_SCANNED, repo: PANEL.repo });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: "This repo isn't scanned yet" })).toBeUndefined();
+  await ui.unmount();
+});
+
+// Round 6: the panel offered Connect while the chat said to start the setup, and a person did both.
+test('shows the steps to come before the computer is connected, with the way into the chat and no Connect', async ($, on) => {
   const runs: string[][] = [];
   engine(on, runs, {
     ...PANEL,
-    status: { state: 'not_read', action: 'refresh', text: 'Vercel not read yet', readAt: null },
+    status: {
+      state: 'not_connected',
+      action: 'connect',
+      text: "This computer isn't connected to Stackwarden",
+      readAt: null,
+    },
+    organization: null,
+    team: null,
+    view: null,
+    setup: {
+      started: false,
+      finished: false,
+      steps: [
+        { id: 'connect', state: 'next', text: 'Connect this computer to Stackwarden' },
+        { id: 'scan', state: 'next', text: 'Look through this repo here' },
+      ],
+    },
   });
   const filled: string[] = [];
   on('prompt.read', () => ({ value: { text: '', cursor: 0 } }));
@@ -941,12 +1007,41 @@ test('shows what comes next for a repo not set up, with a way into the chat, rat
   });
   await started($);
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
-  expect(await ui.find({ type: 'Text', text: 'Next: set up this repo' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: 'Vercel not read yet' })).toBeUndefined();
+  expect(await ui.find({ type: 'Text', text: 'Set up Stackwarden' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '○ Connect this computer to Stackwarden' })).toBeDefined();
+  expect(await ui.find({ type: 'Button', key: 'action' })).toBeUndefined();
+  expect(await ui.find({ type: 'Button', key: 'setup-dismiss' })).toBeUndefined();
   await ui.press({ key: 'setup-start' });
   expect(filled).toEqual(['Set up Stackwarden here']);
-  // The panel puts the words in the chat's box; the person sends them.
-  expect(runs.filter((argv) => argv[2] === 'send')).toEqual([]);
+  expect(runs.filter((argv) => argv[2] === 'connect')).toEqual([]);
+  await ui.unmount();
+});
+
+test('shows only the checklist while a setup runs, with the page a step opened', async ($, on) => {
+  engine(on, [], {
+    ...PANEL,
+    setup: {
+      started: true,
+      finished: false,
+      steps: [
+        { id: 'connect', state: 'done', text: 'Connected to “Kancl”' },
+        {
+          id: 'vercel',
+          state: 'now',
+          text: "Vercel is open in your browser: approve the Vercel CLI's sign-in there",
+          url: 'https://vercel.com/oauth/device?user_code=ABCD-EFGH',
+        },
+      ],
+    },
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: 'Setting up Stackwarden' })).toBeDefined();
+  expect((await ui.find({ type: 'Link', text: "Didn't open? Open the page ↗" }))?.props.href).toBe(
+    'https://vercel.com/oauth/device?user_code=ABCD-EFGH',
+  );
+  expect(await ui.find({ type: 'Button', key: 'nav-home' })).toBeUndefined();
+  expect(await ui.find({ type: 'Button', key: 'refresh' })).toBeUndefined();
   await ui.unmount();
 });
 

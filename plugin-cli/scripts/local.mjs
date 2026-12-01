@@ -119,7 +119,8 @@ export function saveState(folder, value) {
   writeJson(join(folder, 'reader-state.json'), value);
 }
 
-const PANEL_PARTS = /** @type {const} */ (['summaries', 'rounds', 'repos', 'scanned', 'answers']);
+// `skipped`: the repos the person told the panel not to set up, by repo key (round 6).
+const PANEL_PARTS = /** @type {const} */ (['summaries', 'rounds', 'repos', 'scanned', 'answers', 'skipped']);
 
 /**
  * What the panel shows, each part on its own: a part that can't be read starts empty, the rest stay.

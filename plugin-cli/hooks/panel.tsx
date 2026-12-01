@@ -171,8 +171,11 @@ interface TokenRow {
   guess: boolean;
 }
 interface Setup {
+  /** False for the steps a computer not yet connected will take, before the chat starts them (round 6). */
+  started?: boolean;
   finished: boolean;
-  steps: { id: string; state: 'done' | 'now' | 'next'; text: string; rows?: (FoundRow | TokenRow)[] }[];
+  /** `url`: the page the step under way opened, for when the browser didn't open it. */
+  steps: { id: string; state: 'done' | 'now' | 'next'; text: string; rows?: (FoundRow | TokenRow)[]; url?: string }[];
 }
 interface PanelData {
   /** `quiet`: a reading that failed in a way the next one tries again, said as a line (ADR 0083). */
@@ -180,7 +183,13 @@ interface PanelData {
   organization: string | null;
   /** The setup's steps while it runs, from the plugin's scripts (ADR 0088); absent from older ones. */
   setup?: Setup | null;
-  repo: { name: string; remote: string | null; filed: { project: { name: string; url: string } } | null };
+  /** `skipped`: the person said "Not this repo", so the panel doesn't offer to set it up (round 6). */
+  repo: {
+    name: string;
+    remote: string | null;
+    filed: { project: { name: string; url: string } } | null;
+    skipped?: boolean;
+  };
   team: {
     account: { id: string };
     tokens: Token[] | null;
@@ -441,6 +450,21 @@ async function fillChat(
   const filled = draft.trim() === '' ? await $.prompt.fill({ text }) : null;
   note = filled?.isFilled ? words.filled : draft.trim() !== '' ? words.draft : words.none;
   $.ui.invalidate('ui.render');
+}
+
+/** Puts the setup's first words in the chat's box: the setup runs in the chat, never here (round 6). */
+const startInChat = ($: EngineInterface) =>
+  fillChat($, 'Set up Stackwarden here', {
+    filled: '"Set up Stackwarden here" is in the chat: press Enter.',
+    draft: 'The chat has a message in it: send or clear it, then ask Claude to set up Stackwarden here.',
+    none: 'Ask Claude in the chat: "Set up Stackwarden here".',
+  });
+
+/** "Not this repo": the panel stops offering to set this repo up, here and in every panel. */
+async function skipRepo($: EngineInterface): Promise<void> {
+  if (data) data = { ...data, repo: { ...data.repo, skipped: true } };
+  $.ui.invalidate('ui.render');
+  await sw($, ['repo', 'skip', await $.session.cwd()], SHORT_MS);
 }
 
 /** Puts `/reload-plugins` in the chat's box after an update. */
@@ -891,15 +915,21 @@ export const register: Register = (on) => {
         )}
       </Box>
     );
+    // Connected, and this repo in no Stackwarden project, from here or another computer, and not one
+    // the person said to leave (round 6).
     const nextStep =
       panel.organization !== null &&
       panel.repo.remote !== null &&
       panel.repo.filed === null &&
+      !panel.repo.skipped &&
+      repoProject(panel) === null &&
       ['connected', 'not_read', 'waiting', 'signed_out', 'no_cli'].includes(panel.status.state);
+    const setup = panel.setup ?? null;
     // While the setup runs, its steps stand in for the status, each checked when done: a signed-out
     // CLI or an unread team is what the setup is about to fix, and each window it opens is said here,
-    // model or not (ADR 0088).
-    const status = panel.setup ? (
+    // model or not (ADR 0088). Before it starts, on a computer not yet connected, the same steps are
+    // all still to come, and the one way on is the chat: the panel connects nothing then (round 6).
+    const status = setup ? (
       <Box
         flexDirection="column"
         gap={space('xs')}
@@ -909,22 +939,41 @@ export const register: Register = (on) => {
         paddingY={space('xs')}
       >
         <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
-          <Text weight="semibold">{panel.setup.finished ? 'Stackwarden is set up' : 'Setting up Stackwarden'}</Text>
-          {panel.setup.finished ? textButton('setup-dismiss', '✕', () => dismissSetup($)) : null}
+          <Text weight="semibold">
+            {setup.finished
+              ? 'Stackwarden is set up'
+              : setup.started === false
+                ? 'Set up Stackwarden'
+                : 'Setting up Stackwarden'}
+          </Text>
+          {setup.started === false ? null : textButton('setup-dismiss', '✕', () => dismissSetup($))}
         </Box>
-        {panel.setup.steps.map((item) => (
+        {setup.started === false ? (
+          <Text>Claude takes these steps in the chat, and asks before anything is sent.</Text>
+        ) : null}
+        {setup.steps.map((item) => (
           <Box key={`setup-${item.id}`} flexDirection="column">
             <Text {...(item.state === 'next' ? { dimColor: true } : {})}>
               {item.state === 'done' ? '✓ ' : item.state === 'now' ? '→ ' : '○ '}
               {item.text}
             </Text>
             {item.rows && item.rows.length > 0 ? foundRows(item.rows) : null}
+            {item.url ? (
+              <Box paddingLeft={2}>
+                <Link href={item.url} label="Didn't open? Open the page ↗" />
+              </Box>
+            ) : null}
           </Box>
         ))}
+        {setup.started === false && !busy ? (
+          <Box flexDirection="row">
+            {textButton('setup-start', 'Start the setup in the chat', () => startInChat($), true)}
+          </Box>
+        ) : null}
       </Box>
     ) : nextStep ? (
       // Connected, and this repo not set up yet: what comes next, and a way into the chat, rather than
-      // a warning that nothing is read (round 5). Vercel's read belongs to the setup.
+      // a warning that nothing is read (round 5), worded as what it is (round 6).
       <Box
         flexDirection="column"
         gap={space('xs')}
@@ -933,21 +982,12 @@ export const register: Register = (on) => {
         paddingX={1}
         paddingY={space('xs')}
       >
-        <Text weight="semibold">Next: set up this repo</Text>
-        <Text>Claude looks through it here, and asks before anything is sent.</Text>
+        <Text weight="semibold">This repo isn't scanned yet</Text>
+        <Text>Claude looks through it on this computer, and asks before anything is sent.</Text>
         {busy ? null : (
-          <Box flexDirection="row">
-            {textButton(
-              'setup-start',
-              'Ask Claude in the chat',
-              () =>
-                fillChat($, 'Set up Stackwarden here', {
-                  filled: '"Set up Stackwarden here" is in the chat: press Enter.',
-                  draft: 'The chat has a message in it: send or clear it, then ask Claude to set up Stackwarden here.',
-                  none: 'Ask Claude in the chat: "Set up Stackwarden here".',
-                }),
-              true,
-            )}
+          <Box flexDirection="row" gap={1} flexWrap="wrap">
+            {textButton('setup-start', 'Scan it in the chat', () => startInChat($), true)}
+            {textButton('setup-skip', 'Not this repo', () => skipRepo($))}
           </Box>
         )}
       </Box>
@@ -1246,12 +1286,14 @@ export const register: Register = (on) => {
       </Box>
     );
 
-    if (!view) {
+    // While a setup runs, the panel is its checklist alone: the setup goes on in the chat, and the
+    // panel's controls come once it is done (round 6).
+    if (!view || (setup && !setup.finished)) {
       return frame(
         <Box flexDirection="column" gap={space('xl')}>
           {status}
           {notes}
-          {panel.status.state === 'not_connected' ? null : meta('Loading Stackwarden…')}
+          {view || panel.status.state === 'not_connected' ? null : meta('Loading Stackwarden…')}
         </Box>,
       );
     }

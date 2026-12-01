@@ -6,10 +6,10 @@ Say "I want to use Stackwarden" in a repo. Your Claude Code session asks you onc
 
 1. connects this computer to your Stackwarden organization: you approve it once in your browser, signing up with GitHub if you're new, and the panel then shows the organization;
 2. on your OK, looks through the repo for the services it uses, runs no CLI and sends nothing, and shows what it found as a table;
-3. asks you about each service it found that connects through a CLI, on its own, such as Vercel through your Vercel CLI, and signs the CLI in if you say yes and it needs to;
-4. asks you once, naming what the scan and each service you connected would send; on your yes, reads your Vercel team through your Vercel CLI, if you connected it, then sends Stackwarden the reading and the repo's scan, and files the repo as a project, matched to its Vercel project.
+3. asks you about each service it found that connects through a CLI, on its own, such as Vercel through your Vercel CLI; if you say yes, signs the CLI in when it needs to, and reads your Vercel team on this computer while you read the next question;
+4. asks you once, naming what the scan and each service you connected would send; on your yes, sends Stackwarden the Vercel reading, if you connected it, and the repo's scan, and files the repo as a project, matched to its Vercel project.
 
-Each browser window is named in the chat before it opens, each question comes with buttons to answer it, and the panel shows the setup's steps, each checked when done, with what the scan found (ADR 0088, `scripts/setup.mjs`).
+Each browser window is named in the chat before it opens, each question comes with buttons to answer it, and the panel shows the setup's steps, each checked when done, with what the scan found (ADR 0088, `scripts/setup.mjs`). Before this computer is connected, the panel shows the same steps still to come, and one button that puts "Set up Stackwarden here" in the chat: the setup runs in the chat, and the panel's own controls come once it is done.
 
 From then on it reads Vercel again when a session starts, at most every 15 minutes, in the background and without using the chat.
 
@@ -17,7 +17,7 @@ A panel beside the chat shows your Stackwarden organization, as the dashboard do
 
 ## What it does on your computer
 
-This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 265 KB, roughly 66k tokens.
+This section is for you and for your Claude Code session, which can check every line against the code. The plugin is plain, readable source with no build step, no bundled packages and nothing minified: what you read in `scripts/`, `hooks/panel.tsx` and the skill is what runs, about 275 KB, roughly 69k tokens.
 
 Everything runs in your own Claude Code session, on your computer. The plugin reads your repo, and your Vercel account through the Vercel CLI you installed and signed in to yourself. Nothing about your repo or your Vercel account goes to Stackwarden before you say yes in the chat. Connecting this computer, which comes first, sends its name.
 
@@ -25,15 +25,16 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
 
 - **Node.js scripts in `scripts/`**, started by the setup skill, by the panel, and by one hook at session start (`hooks/hooks.json`).
 - **Your Vercel CLI**, found on your PATH (`scripts/cli.mjs`), with only the read commands its recipe lists (`scripts/connectors/vercel.json`): `vercel api` GETs of teams, your user, projects, deployments, domains, Web Analytics visits and billing charges; `vercel usage --json`; `vercel tokens list --json`. Every run gets `--non-interactive`, and a list of several pages gets `--paginate`, so the CLI fetches them all in one run. A signed-out Vercel CLI starts its own browser sign-in even then; the run is stopped at its first words, before any window opens, and counts as signed out (`scripts/cli.mjs`). The CLI runs only for a repo that uses Vercel, or that you say runs on it, and only once you choose to connect it; the scan never runs it. The Vercel CLI's own variables (`VERCEL_*`) are cleared, so no stray token reaches it. `scripts/read.mjs` refuses any flag that sends data, sets a method or header, or asks for a decrypted value. A reading runs at most four at once, across every CLI it reads (`scripts/cli.mjs`, `run`); a reading of a team with a few projects takes about 10 seconds. A command Vercel asks to wait on, or that fails on Vercel's side or without a status, runs at most twice more, after 2 and 8 seconds (`scripts/read.mjs`, `runWithRetries`).
-- **`vercel login`**, only when you choose to connect Vercel in the setup and your Vercel CLI is signed out, when you press "Sign in to Vercel", or when you ask Claude to sign in: Vercel's own sign-in, approved by you in your browser (`scripts/read.mjs`, `signIn`).
+- **`vercel login`**, only when you choose to connect Vercel in the setup and your Vercel CLI is signed out, when you press "Sign in to Vercel", or when you ask Claude to sign in: Vercel's own sign-in, approved by you in your browser (`scripts/read.mjs`, `signIn`; `scripts/cli-steps.mjs`).
 - **Your browser**, opened at Stackwarden's page to connect this computer, and only at the Stackwarden address this computer connects to (`scripts/sw.mjs`, `openBrowser`). "Switch account" in the panel connects it again: the new connection replaces this computer's key, the old one is revoked, and another organization gets nothing before your yes in the chat (`scripts/connect.mjs`, `keep`).
 - **`claude plugin update`**, only when you press "Update now" in the panel (`scripts/sw.mjs`, `update`).
-- **The panel** (`hooks/panel.tsx`), a Claude Code mod, which opens beside the chat in every session. To notice the plugin's own steps, it sees the text of each Bash and PowerShell command the session runs, and keeps none of it. After an update, pressing its "/reload-plugins" puts that command in the chat's message box for you to send; for a repo not set up yet, "Ask Claude in the chat" puts "Set up Stackwarden here" there; and without Node.js, "Ask Claude to install it" puts that ask there; it reads the box first only so as not to write over a message you typed, and keeps none of it.
+- **The panel** (`hooks/panel.tsx`), a Claude Code mod, which opens beside the chat in every session. To notice the plugin's own steps, it sees the text of each Bash and PowerShell command the session runs, and keeps none of it. After an update, pressing its "/reload-plugins" puts that command in the chat's message box for you to send; before this computer is connected, "Start the setup in the chat", and for a repo not scanned yet, "Scan it in the chat", put "Set up Stackwarden here" there; "Not this repo" stops offering it for that repo (`scripts/sw.mjs`, `repo skip`); and without Node.js, "Ask Claude to install it" puts that ask there; it reads the box first only so as not to write over a message you typed, and keeps none of it.
 - **It installs nothing.** Without a Vercel CLI, Claude tells you the install command, `npm install --global vercel`, and runs it only on your yes.
 
 ### Background processes
 
-- **The connection listener** (`scripts/connect.mjs`, `listen`): while you approve this computer, at most 12 minutes, it listens on `127.0.0.1` only, answers one exact address, and stops after one approval, or when you press Cancel in the panel (`cancelConnecting`).
+- **The connection listener** (`scripts/connect.mjs`, `listen`): while you approve this computer, at most 12 minutes, it listens on `127.0.0.1` only, answers one exact address, and stops after one approval, when you press Cancel in the panel, or when connecting starts again, so only one waits at a time (`cancelConnecting`).
+- **The setup's reading** (`scripts/read.mjs`, `readAhead`): once you choose to connect Vercel in the setup and its CLI is signed in, it reads your Vercel team in the background, as `read --keep`, while Claude asks whether to send. It sends nothing: it keeps the reading on this computer, and sending waits for it. If you say no to Vercel, a reading kept earlier is deleted.
 - **The session-start reading** (`scripts/session-hook.mjs`): once you have said yes to a first send, when a Claude Code session starts and the last reading is 15 minutes old, it starts a reader in the background that reads Vercel and sends it, without the model and without using the chat. If it fails, the next session tells the chat in one line only when you can do something about it, or when nothing has arrived for 3 days; anything else, such as Vercel being busy, is read again then without a word (`scripts/problems.mjs`, `urgent`). Every problem is said in the plugin's own words, never Vercel's or Stackwarden's.
 - **The rest of the first reading** (`scripts/sw.mjs`, `read --later`): before your first yes, once the projects, domains, latest deploys, costs and tokens are read and Claude has asked you, it reads each project's deploys and visitors and the billing charges into the reading kept on this computer, so the question comes in seconds. It sends nothing; sending waits for it.
 - **The Vercel sign-in** (`vercel login`), while it waits for your approval at Vercel.
@@ -57,7 +58,7 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
 
 - **Its own data folder,** `~/.claude/plugins/data/stackwarden-cli-…` (`scripts/local.mjs`). It holds:
   - this computer's key for Stackwarden, in `reader.json`, with mode 0600 (on Windows, your user folder's own permissions apply);
-  - when Vercel was last read, and what the panel shows, with where each token belongs and the setup's step while it runs;
+  - when Vercel was last read, and what the panel shows, with where each token belongs, the setup's step while it runs, and the repos you said not to set up;
   - the numbers Claude last gave the team's tokens and projects, so your answer reaches the right token, and the notes Claude guessed for them until you answer (`key-numbers.json`);
   - the reading waiting for your yes;
   - the Vercel CLI's sign-in log, while it runs.

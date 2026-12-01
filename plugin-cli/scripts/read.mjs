@@ -199,6 +199,32 @@ export async function readAccount(cli, account, now, part, known = []) {
 export const LATER = 'reading-later.json';
 const KEPT = 'reading.json';
 
+// Once the person connects Vercel in the setup, it is read in the background while they read the
+// question that sends, so `send` only sends (round 6): `read --keep`, which sends nothing. This file
+// names that run's process while it reads.
+const AHEAD = 'reading-ahead.json';
+
+/** Starts reading in the background, in place of any reading kept before. @param {string} self @param {string} folder */
+export function readAhead(self, folder) {
+  rmQuietly(join(folder, KEPT));
+  const child = spawn(process.execPath, [self, 'read', '--keep', '--data', folder], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    cwd: folder,
+  });
+  writeJson(join(folder, AHEAD), { pid: child.pid ?? null, startedAt: new Date().toISOString() });
+  child.unref();
+}
+
+/** Waits, up to two minutes, while a reading started ahead still reads. @param {string} folder */
+export async function untilReadAhead(folder) {
+  const until = Date.now() + 120_000;
+  while (alive(readJson(join(folder, AHEAD))?.pid) && Date.now() < until)
+    await new Promise((done) => setTimeout(done, 300));
+  rmQuietly(join(folder, AHEAD));
+}
+
 /** Says the kept reading read at `readAt` waits for its later steps, read by the process `pid`. @param {string} folder @param {string} readAt @param {number | null} pid */
 export const markLater = (folder, readAt, pid) =>
   writeJson(join(folder, LATER), { readAt, pid, startedAt: new Date().toISOString() });

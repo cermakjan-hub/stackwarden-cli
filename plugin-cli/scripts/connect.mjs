@@ -156,8 +156,9 @@ async function keep(folder, base, organization) {
  * @returns {Promise<{ url: string } | { error: string }>}
  */
 export async function connect(folder, self, base) {
-  rmQuietly(join(folder, PENDING));
-  rmQuietly(join(folder, FAILED));
+  // One connection at a time: an earlier listener stops, so two pages never wait side by side, as
+  // when the panel and the chat both started one (round 6).
+  cancelConnecting(folder);
   const nonce = token(16);
   spawn(process.execPath, [self, 'pair', 'listen', '--nonce', nonce, '--data', folder], {
     detached: true,
