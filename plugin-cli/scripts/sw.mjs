@@ -5,12 +5,13 @@
 // Stackwarden's own links, and a sign-in's address and code.
 //
 // The setup goes: connect, scan, one question, then each service the scan found (ADR 0088).
-//   start [dir]              where the setup begins: connect when this computer isn't, else scan
+//   start [dir]              where the setup begins: connect when this computer isn't; once it is, the
+//                            scan waits for the person's OK (next: scan)
 //   scan [dir]               look through the repo here, and say what it found; runs no CLI, sends nothing
 //   status [dir] [--vercel]  after the person's yes: set up, sign in or choose a team of the Vercel CLI,
 //                            then send; --vercel when they say the app runs on Vercel, which scans again
 //   install | login [wait]   how to install the Vercel CLI; its own sign-in, in the browser
-//   connect [wait [secs]|cancel]  connect this computer to Stackwarden, in the browser, then scan;
+//   connect [wait [secs]|cancel]  connect this computer to Stackwarden, in the browser, then ask to scan;
 //                            cancel stops it
 //   team <id>                the Vercel team to read, when the CLI sees several
 //   read [dir] [--keep]      read Vercel here; send it only once the person has said yes to a first
@@ -255,15 +256,19 @@ async function main(data) {
       finishSetup(data);
       return answer(say, 'done');
     }
-    step(data, 'tokens', 'now', 'Waiting for your answer about the tokens in the chat');
+    // `sortQuestion` set the panel's tokens step, with a row a token.
     return print({ ...question, say: `${say}\n${question.say}` });
   };
 
   /** Connected: the panel shows the organization, then the scan, so the one question comes next. */
+  // Connected: the panel shows the organization, and the scan waits for the person's OK, so it is a
+  // step they see rather than one that slips by (round 4).
   const connectedThenScan = () => {
     step(data, 'connect', 'done', `Connected to ${named(organization)}`, { begin: true });
-    const found = scanHere();
-    return print({ ...found, say: `This computer is connected to ${named(organization)}.\n${found.say}` });
+    step(data, 'scan', 'now', 'Waiting for your OK in the chat to look through this repo; it sends nothing');
+    return answer(`This computer is connected to ${named(organization)}.`, 'scan', {
+      ask: 'Do you want me to look through this repo now? It runs on this computer and sends nothing.',
+    });
   };
 
   switch (command) {
@@ -515,12 +520,17 @@ async function main(data) {
     }
     case 'keys':
       if (rest[0] === 'sort')
-        return print(sortQuestion(data) ?? { say: 'Read Vercel first, then sort its tokens.', next: 'read' });
+        return print(
+          sortQuestion(data, rest.slice(1)) ?? { say: 'Read Vercel first, then sort its tokens.', next: 'read' },
+        );
       if (rest[0] !== 'save') return print(await chooseKeys(data, config, base, rest, keepView));
       {
         const saved = await saveKeys(data, config, base, rest.slice(1), keepView);
         // The tokens' answer is the setup's last step, when one runs.
-        if (saved.next === 'done') finishSetup(data);
+        if (saved.next === 'done') {
+          step(data, 'tokens', 'done', 'Saved where each token belongs');
+          finishSetup(data);
+        }
         return print(saved);
       }
     case 'view':

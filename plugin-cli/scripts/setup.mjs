@@ -100,9 +100,10 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
       [key]: { usesVercel, saidVercel: !found && usesVercel, at: new Date().toISOString(), vercelTokens: [] },
     },
   }));
-  // One row a service: where the repo shows it, the file quoted and cut short, and how it joins.
+  // One row a service: where the repo shows it most surely, the file quoted and cut short, and how it
+  // joins. A link to the provider's project or a config file says more than a package or a setting.
   const rows = report.findings.map((finding) => {
-    const first = finding.evidence[0];
+    const first = [...finding.evidence].sort((a, b) => strength(a.signal) - strength(b.signal))[0];
     return {
       name: plain(finding.name),
       kind: finding.kind,
@@ -112,11 +113,21 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
     };
   });
   if (!found && usesVercel) rows.unshift({ name: 'Vercel', kind: 'hosting', file: null, line: null, joins: 'cli' });
-  step(data, 'scan', 'done', rows.length > 0 ? `Found ${list(rows.map((row) => row.name))}` : 'Found no services', {
+  const names = rows.map((row) => row.name);
+  step(data, 'scan', 'done', rows.length > 0 ? `Found ${list(names)}` : 'Found no services', {
     rows,
     vercel: usesVercel,
   });
   step(data, 'answer', 'now', 'Waiting for your yes or no in the chat');
+  const sends = [
+    "The repo's scan: its name, Git address and commit, each service above with the file and line that show it, and the names of its settings.",
+    ...(usesVercel
+      ? [
+          "Your Vercel team, read through your Vercel CLI: all of its projects, not only this repo's, with their deploys, domains, visitors, usage and costs, and its tokens' names, scopes and dates. If the CLI is signed out, its sign-in opens in your browser first.",
+        ]
+      : []),
+  ];
+  const which = rows.length > 0 ? ` (${list(names)})` : '';
   return {
     say: [
       'I looked through this repo on this computer, and sent nothing.',
@@ -130,15 +141,26 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
     // `joins`: `cli` connects through the provider's CLI here; `card` gets a card of its own.
     services: rows,
     confirm: usesVercel
-      ? "Send Stackwarden this repo's scan and your Vercel team?"
-      : "Send Stackwarden this repo's scan?",
-    sends: [
-      "The repo's scan: its name, Git address and commit, each service above with the file and line that show it, and the names of its settings.",
-      ...(usesVercel
-        ? [
-            "Your Vercel team, read through your Vercel CLI: all of its projects, not only this repo's, with their deploys, domains, visitors, usage and costs, and its tokens' names, scopes and dates. If the CLI is signed out, its sign-in opens in your browser first.",
-          ]
-        : []),
-    ],
+      ? `Send Stackwarden this repo's scan${which} and your Vercel team?`
+      : `Send Stackwarden this repo's scan${which}?`,
+    sends,
+    // The prompt's own table, drawn the same every time: a session may ask without a message before it.
+    preview: [
+      '| Service | What it is | Where in the repo | How it joins |',
+      '| --- | --- | --- | --- |',
+      ...rows.map(
+        (row) =>
+          `| ${row.name} | ${row.kind} | ${row.file ? `${plain(row.file, 60)}${row.line ? `:${String(row.line)}` : ''}` : 'as you said'} | ${row.joins === 'cli' ? 'through your CLI, after your yes' : 'a card of its own'} |`,
+      ),
+      '',
+      '**What goes, on your yes:**',
+      ...sends.map((line) => `- ${line}`),
+    ].join('\n'),
   };
 }
+
+/** How surely a kind of evidence shows a service, surest first. @param {string} signal */
+const strength = (signal) => {
+  const order = ['linked_id', 'config_file', 'git_remote', 'package', 'env_var'];
+  return order.includes(signal) ? order.indexOf(signal) : order.length;
+};

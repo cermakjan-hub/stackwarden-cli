@@ -12,11 +12,10 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code';
 const PANE = 'stackwarden';
 const COMMAND = 'stackwarden';
 const VIEW_EVERY_MS = 10 * 60_000;
-// The reading the session-start hook runs in the background lands within a minute or so. Until then
-// the panel looks every few seconds at when its own two state files last changed, and draws again
-// once they do: a look at a file's time, no program run.
+// The panel looks every few seconds at when its own two state files last changed, and draws again once
+// they do: a look at a file's time, no program run. Every session's panel shares the files, so a step
+// taken in one session shows in the others within seconds (round 4: a panel stayed mid-setup).
 const WATCH_EVERY_MS = 3_000;
-const WATCH_FOR_MS = 3 * 60_000;
 const STATE_FILES = ['reader-state.json', 'panel-summary.json'];
 const FIELDS_KEY = 'fields-v3';
 /** Kept once the person dismisses the auto-update task, so Home stops offering it. */
@@ -88,12 +87,26 @@ interface ViewProject {
   waiting: number;
   cards: ViewCard[];
 }
+/** What a provider has charged since `since`, the month's first day. */
+interface Spent {
+  amount: string;
+  since: string;
+}
 interface ViewProvider {
   provider: string;
   title: string;
   summary: string;
   monthly: string;
-  accounts: { name: string; owner: string; monthly: string; plan: string | null; reads: string }[];
+  /** Set when `monthly` is the provider's charges so far this month, not a monthly price (round 4). */
+  spent?: Spent | null;
+  accounts: {
+    name: string;
+    owner: string;
+    monthly: string;
+    spent?: Spent | null;
+    plan: string | null;
+    reads: string;
+  }[];
   projects: { id: string; name: string; color: Color }[];
   /** The provider's pages for its plan and its API keys; absent from a Stackwarden that doesn't say. */
   links?: { plan: string | null; keys: string | null };
@@ -148,9 +161,18 @@ interface FoundRow {
   line: number | null;
   joins: 'cli' | 'card';
 }
+/** A token the setup asks about: the Vercel project proposed for it, and its note or Claude's guess. */
+interface TokenRow {
+  line: number;
+  name: string;
+  home: string;
+  because: string | null;
+  note: string | null;
+  guess: boolean;
+}
 interface Setup {
   finished: boolean;
-  steps: { id: string; state: 'done' | 'now' | 'next'; text: string; rows?: FoundRow[] }[];
+  steps: { id: string; state: 'done' | 'now' | 'next'; text: string; rows?: (FoundRow | TokenRow)[] }[];
 }
 interface PanelData {
   /** `quiet`: a reading that failed in a way the next one tries again, said as a line (ADR 0083). */
@@ -363,13 +385,13 @@ async function changedAt($: EngineInterface): Promise<number> {
   return Math.max(0, ...times);
 }
 
-/** Draws again whenever the state files change, for `WATCH_FOR_MS`. */
+/** Draws again once the state files changed since the last draw, by any session: no reading. */
+const catchUp = ($: EngineInterface) => changedAt($).then((at) => (at > drawnAt ? reload($) : undefined));
+
+/** Draws again whenever the state files change, for as long as the panel is open. */
 function watchForReading($: EngineInterface): void {
-  let ticks = Math.ceil(WATCH_FOR_MS / WATCH_EVERY_MS);
-  const timer = $.clock.every(WATCH_EVERY_MS, () => {
-    ticks -= 1;
-    if (ticks <= 0) timer.cancel();
-    void changedAt($).then((at) => (at > drawnAt ? reload($) : undefined));
+  $.clock.every(WATCH_EVERY_MS, () => {
+    void catchUp($);
   });
 }
 
@@ -723,7 +745,9 @@ export const register: Register = (on) => {
         key={key}
         label={label}
         // A press has 10 seconds; a step can take minutes. The step says what it does while it runs.
+        // Every press also brings the panel up to what any session last wrote, without a reading.
         onPress={() => {
+          void catchUp($);
           void onPress();
         }}
         {...(main ? { variant: 'primary' as const } : {})}
@@ -744,7 +768,15 @@ export const register: Register = (on) => {
       options: { color?: Color; quiet?: boolean } = {},
     ) => {
       const button = (
-        <Button key={key} plain onPress={onPress} {...(options.quiet ? { dimColor: true } : {})}>
+        <Button
+          key={key}
+          plain
+          onPress={() => {
+            void catchUp($);
+            onPress();
+          }}
+          {...(options.quiet ? { dimColor: true } : {})}
+        >
           <Text weight={options.quiet ? 'regular' : 'semibold'}>{name}</Text>
           <Text dimColor> ›</Text>
         </Button>
@@ -760,9 +792,13 @@ export const register: Register = (on) => {
     };
 
     /** A cost a month, or nothing where none is known: never "$0.00/mo" for a service no bill names. */
-    const perMonth = (monthly: string, size?: 'heading') =>
-      /^\$?0(?:\.0+)?$/.test(monthly.trim()) ? null : (
-        <Text tabular {...(size ? { size } : {})}>{`${monthly}/mo`}</Text>
+    // A provider's charges so far this month say so; only a monthly price says "/mo" (round 4: one
+    // day's charges on the 1st read as "$1.33/mo").
+    const perMonth = (monthly: string, spent?: Spent | null, size?: 'heading') =>
+      /^\$?0(?:\.0+)?$/.test((spent?.amount ?? monthly).trim()) ? null : (
+        <Text tabular {...(size ? { size } : {})}>
+          {spent ? `${spent.amount} so far this month` : `${monthly}/mo`}
+        </Text>
       );
 
     // Every view starts with which plugin runs, so the person sees it at a glance, as after an update:
@@ -820,21 +856,31 @@ export const register: Register = (on) => {
     // While the setup runs, its step stands in for the status: a signed-out CLI or an unread team is
     // what the setup is about to fix, and each window it opens is said here, model or not (ADR 0088).
     // What the setup's scan found, a row a service: what it is, where the repo shows it, how it joins.
-    const foundRows = (rows: FoundRow[]) => (
+    // And the tokens the setup asks about: each one's proposed Vercel project, and its note or guess.
+    const foundRows = (rows: (FoundRow | TokenRow)[]) => (
       <Box flexDirection="column" paddingLeft={2}>
-        {rows.map((row, index) => (
-          <Box key={`found-${String(index)}`} flexDirection="row" gap={1} flexWrap="wrap">
-            <Text weight="semibold">{row.name}</Text>
-            <Text dimColor>{row.kind}</Text>
-            {row.file ? (
-              <Text dimColor>
-                {row.file.replace(/^“|”$/g, '')}
-                {row.line ? `:${String(row.line)}` : ''}
-              </Text>
-            ) : null}
-            <Text dimColor>{row.joins === 'cli' ? '· connects through its CLI' : '· a card of its own'}</Text>
-          </Box>
-        ))}
+        {rows.map((row, index) =>
+          'home' in row ? (
+            <Box key={`token-${String(index)}`} flexDirection="row" gap={1} flexWrap="wrap">
+              <Text dimColor>{String(row.line)}</Text>
+              <Text weight="semibold">{row.name}</Text>
+              <Text dimColor>→ {row.home}</Text>
+              {row.note ? <Text dimColor>· {row.guess ? `${row.note} (Claude's guess)` : row.note}</Text> : null}
+            </Box>
+          ) : (
+            <Box key={`found-${String(index)}`} flexDirection="row" gap={1} flexWrap="wrap">
+              <Text weight="semibold">{row.name}</Text>
+              <Text dimColor>{row.kind}</Text>
+              {row.file ? (
+                <Text dimColor>
+                  {row.file.replace(/^“|”$/g, '')}
+                  {row.line ? `:${String(row.line)}` : ''}
+                </Text>
+              ) : null}
+              <Text dimColor>{row.joins === 'cli' ? '· connects through its CLI' : '· a card of its own'}</Text>
+            </Box>
+          ),
+        )}
       </Box>
     );
     // While the setup runs, its steps stand in for the status, each checked when done: a signed-out
@@ -1585,7 +1631,7 @@ export const register: Register = (on) => {
               provider.title,
             ),
           ],
-          perMonth(provider.monthly),
+          perMonth(provider.monthly, provider.spent),
           provider.projects.length === 0
             ? meta('In no project')
             : links(
@@ -1701,7 +1747,7 @@ export const register: Register = (on) => {
           {notes}
           {heading(
             [<Box key="mark">{markOf(current.provider, name)}</Box>, <Box key="title">{title(name)}</Box>],
-            provider ? perMonth(provider.monthly, 'heading') : null,
+            provider ? perMonth(provider.monthly, provider.spent, 'heading') : null,
           )}
           {provider ? meta(provider.summary) : null}
           {/* The provider's own pages: Stackwarden changes neither the plan nor a key. */}
@@ -1724,7 +1770,7 @@ export const register: Register = (on) => {
                     </Text>,
                     meta(`${account.owner} · ${account.reads}${account.plan ? ` · ${account.plan}` : ''}`),
                   ],
-                  perMonth(account.monthly),
+                  perMonth(account.monthly, account.spent),
                 ),
               )}
             </Box>

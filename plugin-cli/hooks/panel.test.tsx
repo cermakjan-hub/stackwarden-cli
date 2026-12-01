@@ -727,7 +727,7 @@ test('asks Stackwarden for the dashboard when it opens and every 10 minutes, as 
   expect(views()).toBe(2);
 });
 
-test('draws the reading the session-start hook sends in the background within seconds, and stops looking after 3 minutes', async ($, on) => {
+test('draws what any session writes within seconds, for as long as the panel is open', async ($, on) => {
   const runs: string[][] = [];
   let changed = 1;
   const clock = engine(on, runs, PANEL, [], 'v24.1.0', () => changed);
@@ -741,11 +741,40 @@ test('draws the reading the session-start hook sends in the background within se
   changed = 2;
   await clock.advance(3_000);
   expect(panels()).toBe(before + 1);
-  // Past the watch, a change waits for the panel's next reason to read, such as its 10-minute refresh.
+  // Minutes later, another session's step still shows within seconds (round 4: a panel stayed mid-setup).
   await clock.advance(4 * 60_000);
+  expect(panels()).toBe(before + 1);
   changed = 3;
   await clock.advance(3_000);
-  expect(panels()).toBe(before + 1);
+  expect(panels()).toBe(before + 2);
+});
+
+// Round 4: one day's charges on the 1st read as "$1.33/mo".
+test("says a provider's charges so far this month as such, and keeps /mo for a monthly price", async ($, on) => {
+  const spent = { amount: '$1.33', since: '2026-12-01' };
+  engine(on, [], {
+    ...PANEL,
+    view: {
+      ...VIEW,
+      providers: VIEW.providers.map((each) =>
+        each.provider === 'vercel'
+          ? {
+              ...each,
+              monthly: '$1.33',
+              spent,
+              accounts: each.accounts.map((account) => ({ ...account, monthly: '$1.33', spent })),
+            }
+          : each,
+      ),
+    },
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect(await ui.find({ type: 'Text', text: '$1.33 so far this month' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '$1.33/mo' })).toBeUndefined();
+  expect(await ui.find({ type: 'Text', text: '$25/mo' })).toBeDefined();
+  await ui.unmount();
 });
 
 test('shows no monthly cost for a service whose bill names none', async ($, on) => {
@@ -841,6 +870,40 @@ test('shows the setup as checked steps, with what the scan found, in place of a 
   expect(await ui.find({ type: 'Text', text: '· connects through its CLI' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'Your Vercel CLI is signed out' })).toBeUndefined();
   expect(await ui.find({ type: 'Button', key: 'action' })).toBeUndefined();
+  await ui.unmount();
+});
+
+// Round 4: the guessed notes were shown nowhere before the person's answer.
+test("shows the tokens the setup asks about, each with its proposed project and Claude's guessed note", async ($, on) => {
+  engine(on, [], {
+    ...PANEL,
+    setup: {
+      finished: false,
+      steps: [
+        {
+          id: 'tokens',
+          state: 'now',
+          text: 'Waiting for your answer about the tokens in the chat',
+          rows: [
+            {
+              line: 1,
+              name: 'Stackwarden CI',
+              home: 'stackwarden',
+              because: null,
+              note: 'Deploys from CI',
+              guess: true,
+            },
+            { line: 2, name: 'old-script', home: 'whole team', because: null, note: null, guess: false },
+          ],
+        },
+      ],
+    },
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: '→ stackwarden' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: "· Deploys from CI (Claude's guess)" })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: '→ whole team' })).toBeDefined();
   await ui.unmount();
 });
 

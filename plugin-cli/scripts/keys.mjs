@@ -8,6 +8,7 @@ import { join } from 'node:path';
 
 import * as local from './local.mjs';
 import { list, plain, shown } from './quote.mjs';
+import { step } from './setup.mjs';
 import * as stackwarden from './stackwarden.mjs';
 
 /** The numbers `keys sort` last gave, so `keys save` takes them back and the session never handles an ID. */
@@ -106,18 +107,62 @@ const homeWords = (home, names) =>
  * projects by number. Null when there are no tokens to sort.
  * @param {string} data
  */
-export function sortQuestion(data) {
+export function sortQuestion(data, args = /** @type {string[]} */ ([])) {
   const file = local.panelFile(data);
   const sorted = keyLines(file.summaries.vercel, file.answers.vercel);
   if (!sorted || sorted.tokens.length === 0) return null;
+  // Claude's guessed notes, `--guess <line> "<note>"`, kept here by token so the prompt's table and the
+  // panel show them before the person answers, and `keys save` saves them on that yes (round 4).
+  const before = local.readJson(join(data, NUMBERS));
+  /** @type {Record<string, string>} */
+  const guesses = before?.account === sorted.account && before?.guesses ? { ...before.guesses } : {};
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] !== '--guess') continue;
+    const token = sorted.tokens.find((each) => each.line === Number(args[index + 1]));
+    const text = String(args[index + 2] ?? '').trim();
+    index += 2;
+    if (!token || !text) continue;
+    if (text.length > 200) return { say: 'A note can be 200 characters at most.', next: 'stop' };
+    if (stackwarden.looksSecret(text))
+      return { say: 'That note looks like it holds a key, so nothing was kept.', next: 'stop' };
+    guesses[token.id] = text;
+  }
   local.writeJson(join(data, NUMBERS), {
     account: sorted.account,
     tokens: sorted.tokens.map((token) => [token.line, token.id]),
     projects: sorted.projects.map((project) => [project.number, project.id]),
+    guesses,
   });
   const names = new Map(sorted.projects.map((project) => [project.id, project.name]));
   const open = sorted.tokens.filter((token) => !token.home).length;
+  const short = (/** @type {any} */ home) =>
+    home === 'team'
+      ? 'whole team'
+      : home.projects.map((/** @type {string} */ id) => plain(names.get(id) ?? id)).join(', ');
+  const unsorted = sorted.tokens.filter((token) => !token.home);
+  // A row a token without a home, for the panel's tokens step and the prompt's table.
+  const rows = unsorted.map((token) => ({
+    line: token.line,
+    name: plain(token.name),
+    home: token.proposal ? short(token.proposal.home) : '?',
+    because: token.proposal ? because(token.proposal.reason) : null,
+    note: token.note ? plain(token.note, 100) : guesses[token.id] ? plain(guesses[token.id], 100) : null,
+    guess: !token.note && Boolean(guesses[token.id]),
+  }));
+  if (open > 0) step(data, 'tokens', 'now', 'Waiting for your answer about the tokens in the chat', { rows });
   return {
+    // The prompt's own table, drawn the same every time (round 4).
+    preview: [
+      '| # | Token | Vercel project | Why | Note |',
+      '| --- | --- | --- | --- | --- |',
+      ...rows.map(
+        (row) =>
+          `| ${String(row.line)} | ${row.name} | ${row.home} | ${row.because ?? ''} | ${row.note ? `${row.note}${row.guess ? " (Claude's guess)" : ''}` : ''} |`,
+      ),
+      '',
+      `The team's Vercel projects: ${sorted.projects.map((project) => `${String(project.number)} ${plain(project.name)}`).join(' · ')}`,
+      'To change a line, answer with Other, such as "2 = whole team" or "3 = 1,4".',
+    ].join('\n'),
     say:
       open > 0
         ? `${String(open)} of the team's ${String(sorted.tokens.length)} Vercel tokens have no home yet. A home is one or more of the team's Vercel projects, or the whole team.`
@@ -214,6 +259,11 @@ export async function saveKeys(data, config, base, args, keepView) {
         choose(token.id, { home: { projects: [...new Set(projects)] }, reason: null });
       }
     }
+  }
+  // Claude's guessed notes the prompt showed, for tokens the person gave none of their own.
+  for (const [id, text] of Object.entries(numbers?.guesses ?? {})) {
+    const choice = choices.get(id);
+    if (choice && !('note' in choice) && !live.get(id)?.note) choose(id, { note: text, noteBy: 'claude' });
   }
   if (choices.size === 0) return { say: 'Nothing to save.', next: 'done' };
 

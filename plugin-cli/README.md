@@ -2,10 +2,10 @@
 
 The Stackwarden plugin for Claude Code: it keeps track of what each of your apps runs on, from your own Claude Code session (ADR 0076 and 0081 in the Stackwarden repo).
 
-Say "I want to use Stackwarden" in a repo. Your Claude Code session then, on your computer:
+Say "I want to use Stackwarden" in a repo. Your Claude Code session asks you once to install this plugin, since a plugin changes Claude Code's setup, and then, on your computer:
 
 1. connects this computer to your Stackwarden organization: you approve it once in your browser, signing up with GitHub if you're new, and the panel then shows the organization;
-2. looks through the repo for the services it uses, runs no CLI and sends nothing, and says what it found;
+2. on your OK, looks through the repo for the services it uses, runs no CLI and sends nothing, and shows what it found as a table;
 3. asks you once, naming what the scan and each service it found would send;
 4. on your yes, reads your Vercel team through your Vercel CLI, when the repo uses Vercel, signing the CLI in first if you need to; then sends Stackwarden the reading and the repo's scan, and files the repo as a project, matched to its Vercel project.
 
@@ -37,7 +37,7 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
 - **The session-start reading** (`scripts/sw.mjs`, `hook`): once you have said yes to a first send, when a Claude Code session starts and the last reading is 15 minutes old, it starts a reader in the background that reads Vercel and sends it, without the model and without using the chat. If it fails, the next session tells the chat in one line only when you can do something about it, or when nothing has arrived for 3 days; anything else, such as Vercel being busy, is read again then without a word (`scripts/problems.mjs`, `urgent`). Every problem is said in the plugin's own words, never Vercel's or Stackwarden's.
 - **The rest of the first reading** (`scripts/sw.mjs`, `read --later`): before your first yes, once the projects, domains, latest deploys, costs and tokens are read and Claude has asked you, it reads each project's deploys and visitors and the billing charges into the reading kept on this computer, so the question comes in seconds. It sends nothing; sending waits for it.
 - **The Vercel sign-in** (`vercel login`), while it waits for your approval at Vercel.
-- **The panel's refresh** (`hooks/panel.tsx`): in each session, when it opens and then every 10 minutes, the panel asks Stackwarden for what its dashboard shows (`scripts/sw.mjs`, `view`). After each step Claude runs of the plugin's script, it reads its own data folder again to show what changed. For the first 3 minutes of a session it also looks every 3 seconds at when two of its own files, `reader-state.json` and `panel-summary.json`, last changed, so the session-start reading shows as soon as it lands.
+- **The panel's refresh** (`hooks/panel.tsx`): in each session, when it opens and then every 10 minutes, the panel asks Stackwarden for what its dashboard shows (`scripts/sw.mjs`, `view`). After each step Claude runs of the plugin's script, it reads its own data folder again to show what changed. While it is open it also looks every 3 seconds, and at each press of a button, at when two of its own files, `reader-state.json` and `panel-summary.json`, last changed, so what any session wrote shows in every session's panel within seconds; a look at a file's time, no reading.
 
 ### What it reads
 
@@ -58,7 +58,7 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
 - **Its own data folder,** `~/.claude/plugins/data/stackwarden-cli-…` (`scripts/local.mjs`). It holds:
   - this computer's key for Stackwarden, in `reader.json`, with mode 0600 (on Windows, your user folder's own permissions apply);
   - when Vercel was last read, and what the panel shows, with where each token belongs and the setup's step while it runs;
-  - the numbers Claude last gave the team's tokens and projects, so your answer reaches the right token (`key-numbers.json`);
+  - the numbers Claude last gave the team's tokens and projects, so your answer reaches the right token, and the notes Claude guessed for them until you answer (`key-numbers.json`);
   - the reading waiting for your yes;
   - the Vercel CLI's sign-in log, while it runs.
 - **One setting of Claude Code's,** only when you press "Turn on auto-update" (`scripts/local.mjs`, `turnOnAutoUpdate`):
