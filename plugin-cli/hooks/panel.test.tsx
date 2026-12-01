@@ -926,6 +926,59 @@ const fromMarketplace = (latest: string, autoUpdate: boolean | null) => ({
   plugin: { autoUpdate },
 });
 
+// Round 5: a connected computer whose repo isn't set up showed "Vercel not read yet · Read again".
+test('shows what comes next for a repo not set up, with a way into the chat, rather than a warning', async ($, on) => {
+  const runs: string[][] = [];
+  engine(on, runs, {
+    ...PANEL,
+    status: { state: 'not_read', action: 'refresh', text: 'Vercel not read yet', readAt: null },
+  });
+  const filled: string[] = [];
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }));
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text);
+    return { isFilled: true };
+  });
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: 'Next: set up this repo' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Vercel not read yet' })).toBeUndefined();
+  await ui.press({ key: 'setup-start' });
+  expect(filled).toEqual(['Set up Stackwarden here']);
+  // The panel puts the words in the chat's box; the person sends them.
+  expect(runs.filter((argv) => argv[2] === 'send')).toEqual([]);
+  await ui.unmount();
+});
+
+// Round 5: the owner asked that a finished setup's box go with a ✕, or once they move on.
+const FINISHED = {
+  ...PANEL,
+  setup: { finished: true, steps: [{ id: 'connect', state: 'done', text: 'Connected to “Kancl”' }] },
+};
+const setupRuns = (runs: string[][]) => runs.filter((argv) => argv[2] === 'setup').map((argv) => argv.slice(2));
+
+test("closes a finished setup's box with its ✕, in every panel", async ($, on) => {
+  const runs: string[][] = [];
+  engine(on, runs, FINISHED);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  expect(await ui.find({ type: 'Text', text: 'Stackwarden is set up' })).toBeDefined();
+  await ui.press({ key: 'setup-dismiss' });
+  expect(setupRuns(runs)).toContainEqual(['setup', 'clear']);
+  expect(await ui.find({ type: 'Text', text: 'Stackwarden is set up' })).toBeUndefined();
+  await ui.unmount();
+});
+
+test("closes a finished setup's box once the person moves on", async ($, on) => {
+  const runs: string[][] = [];
+  engine(on, runs, FINISHED);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  expect(setupRuns(runs)).toContainEqual(['setup', 'clear']);
+  await ui.unmount();
+});
+
 test('tells of a newer version among the tasks, updates through the script, and offers auto-update', async ($, on) => {
   const runs: string[][] = [];
   engine(on, runs, fromMarketplace('0.5.0', false));

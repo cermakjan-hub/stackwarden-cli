@@ -519,7 +519,15 @@ function redraw($: EngineInterface, change: () => void): void {
   $.ui.invalidate('ui.render');
 }
 
+/** Closes a finished setup's box, in every panel: its ✕, or a press that moves on (round 5). */
+async function dismissSetup($: EngineInterface): Promise<void> {
+  if (data) data = { ...data, setup: null };
+  $.ui.invalidate('ui.render');
+  await sw($, ['setup', 'clear'], SHORT_MS);
+}
+
 function go($: EngineInterface, next: Place): void {
+  if (data?.setup?.finished) void dismissSetup($);
   redraw($, () => {
     if (place) history = [...history, place].slice(-20);
     place = next;
@@ -883,6 +891,11 @@ export const register: Register = (on) => {
         )}
       </Box>
     );
+    const nextStep =
+      panel.organization !== null &&
+      panel.repo.remote !== null &&
+      panel.repo.filed === null &&
+      ['connected', 'not_read', 'waiting', 'signed_out', 'no_cli'].includes(panel.status.state);
     // While the setup runs, its steps stand in for the status, each checked when done: a signed-out
     // CLI or an unread team is what the setup is about to fix, and each window it opens is said here,
     // model or not (ADR 0088).
@@ -895,7 +908,10 @@ export const register: Register = (on) => {
         paddingX={1}
         paddingY={space('xs')}
       >
-        <Text weight="semibold">{panel.setup.finished ? 'Stackwarden is set up' : 'Setting up Stackwarden'}</Text>
+        <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+          <Text weight="semibold">{panel.setup.finished ? 'Stackwarden is set up' : 'Setting up Stackwarden'}</Text>
+          {panel.setup.finished ? textButton('setup-dismiss', '✕', () => dismissSetup($)) : null}
+        </Box>
         {panel.setup.steps.map((item) => (
           <Box key={`setup-${item.id}`} flexDirection="column">
             <Text {...(item.state === 'next' ? { dimColor: true } : {})}>
@@ -905,6 +921,35 @@ export const register: Register = (on) => {
             {item.rows && item.rows.length > 0 ? foundRows(item.rows) : null}
           </Box>
         ))}
+      </Box>
+    ) : nextStep ? (
+      // Connected, and this repo not set up yet: what comes next, and a way into the chat, rather than
+      // a warning that nothing is read (round 5). Vercel's read belongs to the setup.
+      <Box
+        flexDirection="column"
+        gap={space('xs')}
+        borderStyle="round"
+        borderColor="suggestion"
+        paddingX={1}
+        paddingY={space('xs')}
+      >
+        <Text weight="semibold">Next: set up this repo</Text>
+        <Text>Claude looks through it here, and asks before anything is sent.</Text>
+        {busy ? null : (
+          <Box flexDirection="row">
+            {textButton(
+              'setup-start',
+              'Ask Claude in the chat',
+              () =>
+                fillChat($, 'Set up Stackwarden here', {
+                  filled: '"Set up Stackwarden here" is in the chat: press Enter.',
+                  draft: 'The chat has a message in it: send or clear it, then ask Claude to set up Stackwarden here.',
+                  none: 'Ask Claude in the chat: "Set up Stackwarden here".',
+                }),
+              true,
+            )}
+          </Box>
+        )}
       </Box>
     ) : panel.status.state === 'connected' ? null : panel.status.quiet ? (
       meta(panel.status.text)

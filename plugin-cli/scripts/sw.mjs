@@ -8,8 +8,9 @@
 //   start [dir]              where the setup begins: connect when this computer isn't; once it is, the
 //                            scan waits for the person's OK (next: scan)
 //   scan [dir]               look through the repo here, and say what it found; runs no CLI, sends nothing
-//   status [dir] [--vercel]  after the person's yes: set up, sign in or choose a team of the Vercel CLI,
-//                            then send; --vercel when they say the app runs on Vercel, which scans again
+//   status [dir] --connect vercel | --skip vercel   the person's answer about connecting Vercel's CLI:
+//                            set it up, sign it in or choose a team, then the one question that sends;
+//                            --vercel when they say the app runs on Vercel, which scans again
 //   install | login [wait]   how to install the Vercel CLI; its own sign-in, in the browser
 //   connect [wait [secs]|cancel]  connect this computer to Stackwarden, in the browser, then ask to scan;
 //                            cancel stops it
@@ -17,8 +18,9 @@
 //   read [dir] [--keep]      read Vercel here; send it only once the person has said yes to a first
 //                            send, and never with --keep. Before that yes, the recipe's `later`
 //                            steps go on in the background (`read --later`), and `send` waits for them
-//   send [dir]               on the person's yes: read Vercel when the scan found it, and send that
-//                            with the repo's scan
+//   send [dir]               on the person's yes: read Vercel when they chose to connect it, and send
+//                            that with the repo's scan
+//   setup clear              the panel's ✕ on a finished setup, or a press elsewhere
 //   pair listen --nonce <n>  the connection listener `connect` starts in the background
 //   link <id>|none [dir]     the person's pick of the repo's Vercel project
 //   keys sort | keys save …  where each of the team's tokens belongs, and its note (ADR 0084, keys.mjs)
@@ -26,6 +28,7 @@
 //   view | inbox <id> approve|reject | panel [dir]   for the panel (ADR 0078)
 //   org rename <name>        the organization's new name, from the panel (ADR 0089)
 //   hook                     at session start: read and send again once the last is 15 minutes old
+//                            (session-hook.mjs)
 //   autoupdate [on] | update the plugin's own updates (ADR 0079)
 
 import { spawn } from 'node:child_process';
@@ -39,9 +42,18 @@ import { detect } from './detect.mjs';
 import { because, chooseKeys, keyLines, saveKeys, sortQuestion } from './keys.mjs';
 import * as local from './local.mjs';
 import { filedRepo, panelStatus, repoAt, repoKey, teamView } from './panel-data.mjs';
-import { clear as clearSetup, finish as finishSetup, scanAnswer, setupView, step } from './setup.mjs';
+import {
+  chooseCli,
+  clear as clearSetup,
+  finish as finishSetup,
+  scanAnswer,
+  sendQuestion,
+  setupView,
+  step,
+} from './setup.mjs';
 import { failure, urgent } from './problems.mjs';
 import { list, plain, shown } from './quote.mjs';
+import { sessionHook } from './session-hook.mjs';
 import {
   accounts,
   addLater,
@@ -59,7 +71,6 @@ import * as stackwarden from './stackwarden.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 const VERCEL = recipe('vercel');
-const FRESH_MS = 15 * 60_000;
 const print = (/** @type {unknown} */ value) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 const answer = (/** @type {string} */ say, /** @type {string} */ next, data = {}) => print({ say, next, ...data });
 const named = (/** @type {{ name?: unknown } | null | undefined} */ organization) =>
@@ -282,9 +293,20 @@ async function main(data) {
     case 'scan':
       return print(scanHere());
     case 'status': {
-      // "It runs on Vercel" scans again with Vercel in, for the question to name its reading.
+      // "It runs on Vercel" scans again with Vercel in, for its own prompt.
       if (flag('--vercel')) return print(scanHere(true));
-      // Run on the person's yes: the CLI's steps come next.
+      // The person's answer about connecting Vercel's CLI, asked on its own before the one question
+      // that sends (round 5): `--connect vercel` sets the CLI up here, `--skip vercel` leaves it out.
+      if (valueOf('--connect') === 'vercel' || valueOf('--skip') === 'vercel') {
+        chooseCli(data, key, flag('--connect'));
+        if (flag('--connect')) {
+          const then = await next();
+          if (then.next !== 'send') return print(then);
+          step(data, 'vercel', 'done', 'Your Vercel CLI is signed in');
+        }
+        return print({ say: `Connected to ${named(organization)}.`, ...sendQuestion(data, key) });
+      }
+      // On a yes, from an older skill: the CLI's steps, then the send.
       step(data, 'answer', 'done', 'You said yes');
       const then = await next();
       if (then.next === 'send') step(data, 'vercel', 'done', 'Your Vercel CLI is signed in');
@@ -430,6 +452,8 @@ async function main(data) {
     }
     case 'send': {
       if (!config || !organization) return print(OFFLINE);
+      // Run on the person's yes to sending (ADR 0081).
+      step(data, 'answer', 'done', 'You said yes');
       const usesVercel = local.panelFile(data).scanned[key]?.usesVercel ?? false;
       let vercelSent = '';
       if (existsSync(join(data, 'reading.json'))) {
@@ -537,6 +561,11 @@ async function main(data) {
       if (!organization) return print(OFFLINE);
       await keepView();
       return answer('The panel shows the latest from Stackwarden.', 'done');
+    case 'setup':
+      // A finished setup's box, closed with its ✕ or by a press elsewhere, in every panel (round 5).
+      if (rest[0] !== 'clear') return answer('Commands: setup clear.', 'stop');
+      clearSetup(data);
+      return answer('The setup box is closed.', 'done');
     case 'org': {
       // The organization's new name, from the panel's Rename; owners only, which Stackwarden checks
       // (ADR 0089). Kept here too, so the panel and the chat say it at once.
@@ -615,7 +644,7 @@ async function main(data) {
       return;
     }
     case 'hook':
-      return hook(data, config);
+      return sessionHook(data, config, SELF, print);
     case 'autoupdate': {
       const from = local.marketplaceOf(SELF);
       if (!from)
@@ -655,43 +684,6 @@ async function main(data) {
           'Commands: scan, status, install, login [wait], connect [wait], team <id>, read, send, link <id>|none, keys, view, inbox, panel, hook, autoupdate [on], update',
       });
   }
-}
-
-/**
- * At session start: say a problem from the last background reading once, then read and send again in
- * the background, without the model, when the last reading is 15 minutes old.
- * @param {string} data @param {local.Config | null} config
- */
-function hook(data, config) {
-  if (!config?.organizations[0]) return;
-  const state = local.state(data);
-  const problems = Object.values(state.providers).flatMap((each) => (each.problem ? [each.problem] : []));
-  if (problems.length > 0) {
-    print({ systemMessage: `Stackwarden: ${problems.join(' ')}` });
-    local.saveState(data, {
-      providers: Object.fromEntries(
-        Object.entries(state.providers).map(([id, each]) => [id, { ...each, problem: null }]),
-      ),
-    });
-  }
-  // Only once the person said yes to the first send, in the setup: before that, nothing leaves by itself.
-  const last = state.providers.vercel;
-  const due = (/** @type {string | null | undefined} */ at) => !at || Date.now() - Date.parse(at) >= FRESH_MS;
-  if (!last?.sentAt || !due(last.sentAt) || !due(last.triedAt)) return;
-  const owner = `${String(process.pid)}-${String(Date.now())}`;
-  if (!local.takeLock(data, owner)) return;
-  local.saveState(data, {
-    providers: {
-      ...local.state(data).providers,
-      vercel: { sentAt: last?.sentAt ?? null, triedAt: new Date().toISOString(), problem: null },
-    },
-  });
-  spawn(process.execPath, [SELF, 'read', '--stale', owner, '--data', data], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    cwd: data,
-  }).unref();
 }
 
 if (!folder) {

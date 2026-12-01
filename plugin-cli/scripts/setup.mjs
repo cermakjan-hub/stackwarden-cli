@@ -7,8 +7,12 @@ import { detect } from './detect.mjs';
 import * as local from './local.mjs';
 import { list, plain, shown } from './quote.mjs';
 
-/** The steps in the order the person meets them; `vercel` only when the repo uses Vercel. */
-const STEPS = /** @type {const} */ (['connect', 'scan', 'answer', 'vercel', 'send', 'tokens']);
+/**
+ * The steps in the order the person meets them (round 5): each service found that connects through a
+ * CLI is asked about on its own, before the one question that sends; `vercel` only when the repo uses
+ * Vercel.
+ */
+const STEPS = /** @type {const} */ (['connect', 'scan', 'vercel', 'answer', 'send', 'tokens']);
 /** @typedef {typeof STEPS[number]} StepId */
 /** @typedef {'done' | 'now' | 'next'} StepState */
 
@@ -16,8 +20,8 @@ const STEPS = /** @type {const} */ (['connect', 'scan', 'answer', 'vercel', 'sen
 const TO_COME = /** @type {Record<StepId, string>} */ ({
   connect: 'Connect this computer to Stackwarden',
   scan: 'Look through this repo here',
-  answer: 'Your yes or no in the chat',
-  vercel: 'Sign in your Vercel CLI',
+  vercel: 'Connect Vercel through your Vercel CLI, if you want',
+  answer: 'Your yes or no to sending',
   send: 'Read and send',
   tokens: 'Where each Vercel token belongs',
 });
@@ -84,22 +88,16 @@ export function setupView(file, now = Date.now()) {
 }
 
 /**
- * Looks through the repo here and answers what it found, as rows, and the one question before
- * anything leaves: the scan, and the reading of each service found that connects (ADR 0081, ADR 0088).
- * It runs no CLI and sends nothing. `said` keeps Vercel when the person said the app runs on it.
+ * Looks through the repo here and answers what it found, as rows. It runs no CLI and sends nothing.
+ * A service found that connects through a CLI is asked about next, on its own (`connect_cli`, round
+ * 5); without one, the one question before anything leaves comes straight away (ADR 0081, ADR 0088).
+ * `said` keeps Vercel when the person said the app runs on it.
  * @param {{ data: string, root: string, key: string, connected: boolean, said?: boolean }} options
  */
 export function scanAnswer({ data, root, key, connected, said = false }) {
   const report = detect(root);
   const found = report.findings.some((finding) => finding.service === 'vercel');
-  const usesVercel = found || said || Boolean(local.panelFile(data).scanned[key]?.saidVercel);
-  local.updatePanelFile(data, (file) => ({
-    ...file,
-    scanned: {
-      ...file.scanned,
-      [key]: { usesVercel, saidVercel: !found && usesVercel, at: new Date().toISOString(), vercelTokens: [] },
-    },
-  }));
+  const connectable = found || said || Boolean(local.panelFile(data).scanned[key]?.saidVercel);
   // One row a service: where the repo shows it most surely, the file quoted and cut short, and how it
   // joins. A link to the provider's project or a config file says more than a package or a setting.
   const rows = report.findings.map((finding) => {
@@ -112,51 +110,109 @@ export function scanAnswer({ data, root, key, connected, said = false }) {
       joins: finding.service === 'vercel' ? 'cli' : 'card',
     };
   });
-  if (!found && usesVercel) rows.unshift({ name: 'Vercel', kind: 'hosting', file: null, line: null, joins: 'cli' });
+  if (!found && connectable) rows.unshift({ name: 'Vercel', kind: 'hosting', file: null, line: null, joins: 'cli' });
+  // Vercel is read only once the person chooses to connect it (`usesVercel`), on its own prompt.
+  local.updatePanelFile(data, (file) => ({
+    ...file,
+    scanned: {
+      ...file.scanned,
+      [key]: {
+        usesVercel: false,
+        connectable,
+        saidVercel: !found && connectable,
+        rows,
+        at: new Date().toISOString(),
+        vercelTokens: [],
+      },
+    },
+  }));
   const names = rows.map((row) => row.name);
   step(data, 'scan', 'done', rows.length > 0 ? `Found ${list(names)}` : 'Found no services', {
     rows,
-    vercel: usesVercel,
+    vercel: connectable,
   });
+  const say = [
+    'I looked through this repo on this computer, and sent nothing.',
+    connectable
+      ? found
+        ? 'Vercel can connect through your Vercel CLI, if you want.'
+        : 'Vercel, as you said, can connect through your Vercel CLI, if you want.'
+      : "Vercel isn't in this repo, so nothing connects from this computer. If this app runs on Vercel, say so.",
+  ].join('\n');
+  // `joins`: `cli` connects through the provider's CLI here; `card` gets a card of its own.
+  if (!connected) return { say, next: 'connect', services: rows };
+  if (!connectable) return { say, services: rows, ...sendQuestion(data, key) };
+  step(data, 'vercel', 'now', 'Connect Vercel? Waiting for your answer in the chat');
+  return {
+    say,
+    next: 'connect_cli',
+    services: rows,
+    // Each service that connects through a CLI, asked about on its own (round 5).
+    connectable: [
+      {
+        id: 'vercel',
+        name: 'Vercel',
+        ask: "Connect Vercel through your Vercel CLI? It reads your Vercel team on this computer, and nothing goes before your yes to sending. If the CLI is signed out, Vercel's sign-in opens in your browser first.",
+      },
+    ],
+  };
+}
+
+/**
+ * The one question before anything leaves (ADR 0081): what the scan sends, and the reading of each
+ * service the person chose to connect, with the prompt's own table, drawn the same every time.
+ * @param {string} data @param {string} key
+ */
+export function sendQuestion(data, key) {
+  const scanned = local.panelFile(data).scanned[key];
+  const usesVercel = Boolean(scanned?.usesVercel);
+  const rows =
+    /** @type {{ name: string, kind: string, file: string | null, line: number | null, joins: string }[]} */ (
+      Array.isArray(scanned?.rows) ? scanned.rows : []
+    );
+  const names = rows.map((row) => row.name);
   step(data, 'answer', 'now', 'Waiting for your yes or no in the chat');
   const sends = [
     "The repo's scan: its name, Git address and commit, each service above with the file and line that show it, and the names of its settings.",
     ...(usesVercel
       ? [
-          "Your Vercel team, read through your Vercel CLI: all of its projects, not only this repo's, with their deploys, domains, visitors, usage and costs, and its tokens' names, scopes and dates. If the CLI is signed out, its sign-in opens in your browser first.",
+          "Your Vercel team, read through your Vercel CLI: all of its projects, not only this repo's, with their deploys, domains, visitors, usage and costs, and its tokens' names, scopes and dates.",
         ]
       : []),
   ];
-  const which = rows.length > 0 ? ` (${list(names)})` : '';
+  const which = names.length > 0 ? ` (${list(names)})` : '';
   return {
-    say: [
-      'I looked through this repo on this computer, and sent nothing.',
-      usesVercel
-        ? found
-          ? 'Vercel connects through your Vercel CLI, after your yes.'
-          : 'Vercel, as you said, connects through your Vercel CLI, after your yes.'
-        : "Vercel isn't in this repo, so nothing connects from this computer. If this app runs on Vercel, say so.",
-    ].join('\n'),
-    next: connected ? 'confirm_send' : 'connect',
-    // `joins`: `cli` connects through the provider's CLI here; `card` gets a card of its own.
-    services: rows,
+    next: 'confirm_send',
     confirm: usesVercel
       ? `Send Stackwarden this repo's scan${which} and your Vercel team?`
       : `Send Stackwarden this repo's scan${which}?`,
     sends,
-    // The prompt's own table, drawn the same every time: a session may ask without a message before it.
     preview: [
       '| Service | What it is | Where in the repo | How it joins |',
       '| --- | --- | --- | --- |',
       ...rows.map(
         (row) =>
-          `| ${row.name} | ${row.kind} | ${row.file ? `${plain(row.file, 60)}${row.line ? `:${String(row.line)}` : ''}` : 'as you said'} | ${row.joins === 'cli' ? 'through your CLI, after your yes' : 'a card of its own'} |`,
+          `| ${row.name} | ${row.kind} | ${row.file ? `${plain(row.file, 60)}${row.line ? `:${String(row.line)}` : ''}` : 'as you said'} | ${row.joins === 'cli' ? (usesVercel ? 'through your CLI' : 'not connected') : 'a card of its own'} |`,
       ),
       '',
       '**What goes, on your yes:**',
       ...sends.map((line) => `- ${line}`),
     ].join('\n'),
   };
+}
+
+/**
+ * The person's answer about connecting a service's CLI: `connect` keeps it in what the send reads, and
+ * `skip` leaves it out. Today Vercel is the only one.
+ * @param {string} data @param {string} key @param {boolean} chosen
+ */
+export function chooseCli(data, key, chosen) {
+  local.updatePanelFile(data, (file) =>
+    file.scanned[key]
+      ? { ...file, scanned: { ...file.scanned, [key]: { ...file.scanned[key], usesVercel: chosen } } }
+      : file,
+  );
+  if (!chosen) step(data, 'vercel', 'done', 'Skipped: Vercel is not read');
 }
 
 /** How surely a kind of evidence shows a service, surest first. @param {string} signal */
