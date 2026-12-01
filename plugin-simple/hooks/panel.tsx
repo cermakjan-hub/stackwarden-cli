@@ -182,7 +182,7 @@ const ACTION_LABELS: Record<Action, string> = {
 };
 
 /** What the panel asks `sw.mjs` to do besides the status's one action. */
-type Errand = 'keys' | 'inbox' | 'autoupdate' | 'update' | 'link' | 'switch';
+type Errand = 'keys' | 'inbox' | 'autoupdate' | 'update' | 'link' | 'switch' | 'org';
 
 const BUSY: Record<Action | Errand, string> = {
   refresh: 'Reading Vercel through your Vercel CLI…',
@@ -196,6 +196,7 @@ const BUSY: Record<Action | Errand, string> = {
   update: 'Updating Stackwarden. It takes up to a minute…',
   switch:
     'Stackwarden opened in your browser. Check the account it names at the top, or use another one, then click Connect. Until then this computer stays where it is.',
+  org: 'Renaming the organization…',
 };
 
 // A service's detail compares its projects: cost, deploys and keys first, where a provider has them.
@@ -242,6 +243,8 @@ let choosingKeys: { project: string; keys: Set<string> } | null = null;
 let changingHome: { token: string; projects: Set<string>; team: boolean } | null = null;
 /** A token whose note the person is writing, and the text so far. */
 let writingNote: { token: string; text: string } | null = null;
+/** The organization's new name while Rename's field is open on Home (ADR 0089). */
+let renaming: { text: string } | null = null;
 let chosen: Chosen | null = null;
 let serviceSearch = '';
 /** This plugin's version, from its plugin.json, read at session start. */
@@ -442,7 +445,12 @@ async function act($: EngineInterface, action: Action | Errand, args: string[] =
     const answer =
       action === 'refresh'
         ? asAnswer(await sw($, ['read', await $.session.cwd()], LONG_MS))
-        : action === 'keys' || action === 'inbox' || action === 'autoupdate' || action === 'update' || action === 'link'
+        : action === 'keys' ||
+            action === 'inbox' ||
+            action === 'autoupdate' ||
+            action === 'update' ||
+            action === 'link' ||
+            action === 'org'
           ? asAnswer(await sw($, [action, ...args], action === 'update' ? LONG_MS : SHORT_MS))
           : action === 'sign_in'
             ? await untilDone($, 'login', 'login_wait')
@@ -491,6 +499,7 @@ function closeChoices(): void {
   choosingKeys = null;
   changingHome = null;
   writingNote = null;
+  renaming = null;
 }
 
 function back($: EngineInterface): void {
@@ -1561,9 +1570,36 @@ export const register: Register = (on) => {
                 `${plural(view.projects.length, 'project')} · ${plural(view.providers.length, 'service')}${waiting > 0 ? ` · ${waiting} waiting for your OK` : ''}`,
               )}
             </Box>
-            {/* Another Stackwarden account or organization: connecting again replaces this computer's key. */}
-            {busy ? null : textButton('switch-account', 'Switch account', () => act($, 'switch'))}
+            {busy ? null : (
+              <Box flexDirection="row" gap={1}>
+                {/* An owner renames the organization here as on the dashboard; Stackwarden checks the role (ADR 0089). */}
+                {textButton('org-rename', 'Rename', () =>
+                  redraw($, () => (renaming = { text: view.organization.name })),
+                )}
+                {/* Another Stackwarden account or organization: connecting again replaces this computer's key. */}
+                {textButton('switch-account', 'Switch account', () => act($, 'switch'))}
+              </Box>
+            )}
           </Box>
+          {renaming && !busy ? (
+            <Box flexDirection="row" alignItems="center" gap={space('lg')}>
+              <Input
+                key="org-name"
+                placeholder="The organization's name"
+                value={renaming.text}
+                submitLabel="save"
+                onInput={(value) => {
+                  const open = renaming;
+                  if (open) redraw($, () => (open.text = value));
+                }}
+                onSubmit={(value) => {
+                  renaming = null;
+                  void act($, 'org', ['rename', value]);
+                }}
+              />
+              {textButton('org-rename-cancel', 'Cancel', () => redraw($, () => (renaming = null)))}
+            </Box>
+          ) : null}
           <Box flexDirection="column" gap={space('md')}>
             {section('Projects')}
             {view.projects.length === 0 ? meta('No projects yet.') : null}

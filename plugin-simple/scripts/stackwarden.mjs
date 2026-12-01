@@ -15,6 +15,8 @@
 //                                          their answer to a waiting service
 //   POST /api/ingest/key-choices           where each of the team's tokens belongs, by its ID: its
 //                                          projects or the whole team, why, and a note on what it is for
+//   POST /api/ingest/organization          the organization's new name, on the person's Rename in the
+//                                          panel (ADR 0089)
 //   GET  /api/reader/view                  the organization as the dashboard shows it, for the panel
 //
 // Never a key's value, a file's contents, or code. Only to stackwarden.vercel.app, or to a
@@ -57,6 +59,8 @@ const REFUSED = /** @type {Record<string, string>} */ ({
   invalid_key_choices: "Stackwarden couldn't take that: a note may be too long, or look like a key.",
   link_failed: "That service couldn't be linked: approve it on the dashboard, where you can pick.",
   invalid_scan: "Stackwarden couldn't take the scan: part of it didn't pass its checks.",
+  not_owner: 'Only an owner of the organization can rename it.',
+  invalid_name: 'A name is 1 to 80 characters, with no hidden characters.',
 });
 
 /**
@@ -121,6 +125,11 @@ export const sendKeyChoices = (/** @type {string} */ base, /** @type {string} */
   post(base, key, '/api/ingest/key-choices', body);
 export const sendInbox = (/** @type {string} */ base, /** @type {string} */ key, /** @type {unknown} */ answer) =>
   post(base, key, '/api/ingest/inbox', answer);
+export const sendOrganizationName = (
+  /** @type {string} */ base,
+  /** @type {string} */ key,
+  /** @type {string} */ name,
+) => post(base, key, '/api/ingest/organization', { name });
 
 /** The organization as the dashboard shows it. @param {string} base @param {string} key */
 export async function getView(base, key) {

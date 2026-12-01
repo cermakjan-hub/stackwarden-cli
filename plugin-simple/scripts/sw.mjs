@@ -23,6 +23,7 @@
 //   keys sort | keys save …  where each of the team's tokens belongs, and its note (ADR 0084, keys.mjs)
 //   keys <project> [<token>…]  a project's tokens, from the panel's Choose keys (ADR 0077)
 //   view | inbox <id> approve|reject | panel [dir]   for the panel (ADR 0078)
+//   org rename <name>        the organization's new name, from the panel (ADR 0089)
 //   hook                     at session start: read and send again once the last is 15 minutes old
 //   autoupdate [on] | update the plugin's own updates (ADR 0079)
 
@@ -530,6 +531,22 @@ async function main(data) {
       if (!organization) return print(OFFLINE);
       await keepView();
       return answer('The panel shows the latest from Stackwarden.', 'done');
+    case 'org': {
+      // The organization's new name, from the panel's Rename; owners only, which Stackwarden checks
+      // (ADR 0089). Kept here too, so the panel and the chat say it at once.
+      if (!config || !organization) return print(OFFLINE);
+      const name = rest.slice(1).join(' ').trim();
+      if (rest[0] !== 'rename' || !name || name.length > 80 || /\p{Cc}/u.test(name))
+        return answer('Give the new name, 1 to 80 characters.', 'stop');
+      const renamed = await stackwarden.sendOrganizationName(base, organization.key, name);
+      const saved = String(renamed?.organization?.name ?? name);
+      local.saveConfig(data, {
+        ...config,
+        organizations: config.organizations.map((each, index) => (index === 0 ? { ...each, name: saved } : each)),
+      });
+      await keepView();
+      return answer(`Your organization is now called ${shown(saved)}.`, 'done');
+    }
     case 'inbox': {
       const [id, decision] = rest;
       if (!organization || !id || (decision !== 'approve' && decision !== 'reject'))

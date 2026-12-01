@@ -13,7 +13,7 @@ Each browser window is named in the chat before it opens, and the panel shows th
 
 From then on it reads Vercel again when a session starts, at most every 15 minutes, in the background and without using the chat.
 
-A panel beside the chat shows your Stackwarden organization, as the dashboard does: Home with every project and service and a search, each project with its tasks and service cards, each service's detail, the tokens a project uses, and services waiting for your OK. `/stackwarden` opens it.
+A panel beside the chat shows your Stackwarden organization, as the dashboard does: Home with every project and service and a search, each project with its tasks and service cards, each service's detail, the tokens a project uses, and services waiting for your OK. An owner can rename the organization there. `/stackwarden` opens it.
 
 ## What it does on your computer
 
@@ -101,6 +101,7 @@ All of it in `scripts/stackwarden.mjs`. Once this computer is connected, every r
   - which Vercel project is this repo's, as the project's ID and the repo's Git address;
   - a project's tokens, by their IDs;
   - where each of the team's tokens belongs, after your yes to Claude's question or your Save in the panel (`scripts/keys.mjs`, `saveKeys`): the token's ID, its projects' IDs or the whole team, the reason Stackwarden proposed it, and a note on what the token is for, which you wrote or said yes to. A note shaped like a key is never sent;
+  - your organization's new name, when you rename it in the panel; Stackwarden takes it from an owner only (`scripts/sw.mjs`, `org`);
   - your answer to a service waiting for your OK.
 - **Requests that only ask:** what the dashboard shows, for the panel, and whether you approved this computer yet.
 

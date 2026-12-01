@@ -908,6 +908,24 @@ test('switches this computer to another account from Home, by connecting it agai
   await ui.unmount();
 });
 
+// ADR 0089: an owner renames the organization from Home, through the plugin's script.
+test('renames the organization from Home, and Cancel leaves it as it was', async ($, on) => {
+  const runs: string[][] = [];
+  engine(on, runs);
+  await started($);
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' });
+  await ui.press({ key: 'nav-home' });
+  await ui.press({ key: 'org-rename' });
+  await ui.press({ key: 'org-rename-cancel' });
+  expect(runs.filter((argv) => argv[2] === 'org')).toEqual([]);
+  await ui.press({ key: 'org-rename' });
+  await ui.input({ key: 'org-name', text: 'cermak.jan22', kind: 'submit' });
+  expect(runs.filter((argv) => argv[2] === 'org').map((argv) => argv.slice(2))).toEqual([
+    ['org', 'rename', 'cermak.jan22'],
+  ]);
+  await ui.unmount();
+});
+
 test('cancels a connection the browser waits for, and offers Switch account again', async ($, on) => {
   const runs: string[][] = [];
   let release: () => void = () => undefined;
