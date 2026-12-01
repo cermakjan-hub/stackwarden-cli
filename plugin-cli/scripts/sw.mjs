@@ -600,7 +600,7 @@ async function main(data) {
           connections: new URL('/settings/connections', base).toString(),
           tokens: 'https://vercel.com/account/tokens',
         },
-        start: '/stackwarden-simple:start',
+        start: '/stackwarden-cli:start',
       });
       return;
     }

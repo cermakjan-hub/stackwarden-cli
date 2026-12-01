@@ -1,4 +1,4 @@
-# Stackwarden (simple)
+# Stackwarden (CLI)
 
 The Stackwarden plugin for Claude Code: it keeps track of what each of your apps runs on, from your own Claude Code session (ADR 0076 and 0081 in the Stackwarden repo).
 
@@ -55,7 +55,7 @@ Everything runs in your own Claude Code session, on your computer. The plugin re
 
 ### What it writes
 
-- **Its own data folder,** `~/.claude/plugins/data/stackwarden-simple-…` (`scripts/local.mjs`). It holds:
+- **Its own data folder,** `~/.claude/plugins/data/stackwarden-cli-…` (`scripts/local.mjs`). It holds:
   - this computer's key for Stackwarden, in `reader.json`, with mode 0600 (on Windows, your user folder's own permissions apply);
   - when Vercel was last read, and what the panel shows, with where each token belongs and the setup's step while it runs;
   - the numbers Claude last gave the team's tokens and projects, so your answer reaches the right token (`key-numbers.json`);
@@ -117,12 +117,12 @@ All of it in `scripts/stackwarden.mjs`. Once this computer is connected, every r
 In Claude Code 2.1.330 or newer, with Node.js 22 or newer, in a terminal:
 
 ```bash
-claude plugin marketplace add https://github.com/cermakjan-hub/stackwarden-simple.git
-claude plugin install stackwarden-simple@stackwarden-simple
+claude plugin marketplace add https://github.com/cermakjan-hub/stackwarden-cli.git
+claude plugin install stackwarden-cli@stackwarden-cli
 ```
 
-Or in Claude Code's chat, `/plugin marketplace add https://github.com/cermakjan-hub/stackwarden-simple.git`, then `/plugin install stackwarden-simple@stackwarden-simple`. A plugin installed during a session is there at your next message. Stackwarden's earlier plugin, `stackwarden@stackwarden`, doesn't get in its way; `claude plugin uninstall stackwarden@stackwarden` removes it.
+Or in Claude Code's chat, `/plugin marketplace add https://github.com/cermakjan-hub/stackwarden-cli.git`, then `/plugin install stackwarden-cli@stackwarden-cli`. A plugin installed during a session is there at your next message. Stackwarden's earlier plugin, `stackwarden@stackwarden`, doesn't get in its way; `claude plugin uninstall stackwarden@stackwarden` removes it.
 
 For a Stackwarden on this computer, start Claude Code with `STACKWARDEN_URL=http://localhost:3000`.
 
-Privacy: https://stackwarden.vercel.app/legal/privacy. Problems: https://github.com/cermakjan-hub/stackwarden-simple/issues. Security: [SECURITY.md](SECURITY.md).
+Privacy: https://stackwarden.vercel.app/legal/privacy. Problems: https://github.com/cermakjan-hub/stackwarden-cli/issues. Security: [SECURITY.md](SECURITY.md).

@@ -208,7 +208,7 @@ const UNMATCHED = {
 };
 
 const PANE = {
-  plugin: 'stackwarden-simple',
+  plugin: 'stackwarden-cli',
   component: 'Pane',
   requestId: 'stackwarden',
   props: {
@@ -246,7 +246,7 @@ function engine(
     return { value: undefined };
   });
   // The plugin's own manifest, which says its version.
-  on('fs.read', () => ({ value: JSON.stringify({ name: 'stackwarden-simple', version: OWN_VERSION }) }));
+  on('fs.read', () => ({ value: JSON.stringify({ name: 'stackwarden-cli', version: OWN_VERSION }) }));
   // A clock that moves only when a test moves it, so the panel's own refresh waits its turn.
   const clock = mock.clock(on);
   const env: Record<string, string> = stateChangedAt ? { CLAUDE_PLUGIN_DATA: '/data' } : {};
@@ -703,7 +703,7 @@ test('reads what it shows again once the chat runs a step of the script, and not
     await clock.settle();
   };
   const before = panelRuns();
-  const script = 'node "/p/stackwarden-simple/scripts/sw.mjs" --data "/d/stackwarden-simple"';
+  const script = 'node "/p/stackwarden-cli/scripts/sw.mjs" --data "/d/stackwarden-cli"';
   await ran('Bash', `${script} panel`);
   await ran('Bash', 'ls scripts');
   expect(panelRuns()).toBe(before);

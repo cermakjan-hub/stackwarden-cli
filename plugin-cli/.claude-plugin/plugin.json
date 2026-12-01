@@ -1,15 +1,15 @@
 {
-  "name": "stackwarden-simple",
-  "version": "0.8.2",
+  "name": "stackwarden-cli",
+  "version": "0.9.0",
   "description": "Find what this repo runs on and read your Vercel account into Stackwarden through the Vercel CLI you're signed in to: one browser approval, no keys to paste, and a panel in Claude Code. Readable source; the README says what it runs and sends.",
   "author": {
     "name": "Stackwarden",
     "url": "https://stackwarden.vercel.app"
   },
   "homepage": "https://stackwarden.vercel.app",
-  "repository": "https://github.com/cermakjan-hub/stackwarden-simple",
+  "repository": "https://github.com/cermakjan-hub/stackwarden-cli",
   "privacyPolicyUrl": "https://stackwarden.vercel.app/legal/privacy",
-  "supportUrl": "https://github.com/cermakjan-hub/stackwarden-simple/issues",
+  "supportUrl": "https://github.com/cermakjan-hub/stackwarden-cli/issues",
   "license": "Apache-2.0",
   "icon": ".claude-plugin/icon.png",
   "network": {
